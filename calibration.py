@@ -8,6 +8,8 @@
     hip_rise = (base_hip_y_px - hip_y_px) / base_shoulder_width_px
     （往上為正，跳躍時為正值，蹲下時為負值）
 """
+import math
+
 import numpy as np
 
 import config
@@ -26,11 +28,31 @@ class CalibrationResult:
         hip_rise = (self.base_hip_y_px - raw["hip_y_px"]) / self.base_shoulder_width_px
         return {**features, "hip_rise": hip_rise}
 
+    def update_base_hip(self, hip_y_px: float, dt_s: float) -> None:
+        """EMA 緩慢更新髖部基準（僅在站穩時呼叫）。
+
+        alpha = 1 - exp(-dt_s / BASELINE_UPDATE_TAU)，不受 FPS 影響。
+        """
+        alpha = 1.0 - math.exp(-dt_s / config.BASELINE_UPDATE_TAU)
+        self.base_hip_y_px = alpha * hip_y_px + (1.0 - alpha) * self.base_hip_y_px
+
     def shoulder_width_ok(self, raw: dict) -> bool:
         """肩寬與基準相差不超過 SHOULDER_WIDTH_DRIFT_RATIO 才算站在原位。"""
         ratio = (abs(raw["shoulder_width_px"] - self.base_shoulder_width_px)
                  / self.base_shoulder_width_px)
         return ratio <= config.SHOULDER_WIDTH_DRIFT_RATIO
+
+
+def baseline_update_ok(prediction: str, win_result: dict) -> bool:
+    """回傳 True 表示可用當前視窗更新髖部基準。
+
+    條件：預測為 none（站立）且 hip_rise 夠穩定、夠靠近站立零點。
+    """
+    return (
+        prediction == "none"
+        and win_result.get("hip_rise_std", 999.0) < config.BASELINE_UPDATE_MAX_STD
+        and abs(win_result.get("hip_rise_mean", 999.0)) < config.BASELINE_UPDATE_MAX_OFFSET
+    )
 
 
 class Calibrator:

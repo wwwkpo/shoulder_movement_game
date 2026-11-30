@@ -168,7 +168,12 @@ def test_delta_uses_valid_frames_only():
     設計：11 幀（0~1000ms, 100ms 間隔），8 幀有效（比例 8/11≈72.7% >= 70%）。
     有效幀：t=0(0.0), t=200..700(5.0), t=1000(10.0)；None：t=100, t=800, t=900。
     delta 應為 10.0 - 0.0 = 10.0（僅依有效幀計算，None 幀不影響）。
+
+    注意：這個測試的資料跨度是 1000ms，需要 WINDOW_MS=1000 才能在同一視窗內
+    同時看到 t=0（val=0.0）和 t=1000（val=10.0）。用完後恢復原值。
     """
+    orig_window_ms = config.WINDOW_MS
+    config.WINDOW_MS = 1000
     win = SlidingWindow()
     timestamps = list(range(0, 1001, 100))  # [0,100,...,1000]，共 11 幀
     # 有效 8 幀：0, 200, 300, 400, 500, 600, 700, 1000；None 3 幀：100, 800, 900
@@ -184,6 +189,7 @@ def test_delta_uses_valid_frames_only():
         else:
             vals.append(5.0)
     results = feed_sequence(win, timestamps, vals)
+    config.WINDOW_MS = orig_window_ms   # 恢復原值
     assert results, "應有視窗輸出（有效幀比例 8/11≈72.7% >= 70%）"
     r = results[-1]
     from features import FEATURE_NAMES

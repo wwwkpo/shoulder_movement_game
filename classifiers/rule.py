@@ -102,19 +102,22 @@ class RuleClassifier(Classifier):
             return "squat"
 
         # 3. 手臂
-        def arm_raised(prefix: str) -> bool:
+        def arm_raised(prefix: str, threshold: float = config.ARM_RAISED_MIN) -> bool:
             ang_mean = wf.get(f"{prefix}_shoulder_angle_mean", 0.0)
             elb_mean = wf.get(f"{prefix}_elbow_angle_mean", 0.0)
             ang_std = wf.get(f"{prefix}_shoulder_angle_std", 999.0)
-            return (ang_mean >= config.ARM_RAISED_MIN
+            return (ang_mean >= threshold
                     and elb_mean >= config.ELBOW_STRAIGHT_MIN
                     and ang_std <= config.ARM_STABLE_STD)
 
         l_up = arm_raised("L")
         r_up = arm_raised("R")
 
-        # 兩手同時舉起 → none（遊戲規定一次一隻手）
-        if l_up and r_up:
+        # 兩手同時舉起 → none
+        # 「另一隻手」用更高門檻（OTHER_ARM_RAISED_MIN），防止身體傾斜時自然下垂的手被誤判
+        if l_up and arm_raised("R", config.OTHER_ARM_RAISED_MIN):
+            return "none"
+        if r_up and arm_raised("L", config.OTHER_ARM_RAISED_MIN):
             return "none"
 
         if l_up:

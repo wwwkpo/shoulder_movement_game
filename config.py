@@ -41,7 +41,7 @@ CALIBRATION_MIN_VALID_RATIO = 0.6
 CALIBRATION_MAX_HIP_STD_RATIO = 0.1
 
 # ---------- 滑動視窗（M2） ----------
-WINDOW_MS = 1000             # 視窗長度（毫秒）
+WINDOW_MS = 500            # 視窗長度（毫秒）
 WINDOW_STRIDE_MS = 200       # 每隔多久輸出一個視窗（毫秒）
 MIN_VALID_RATIO = 0.7        # 視窗內有效幀比例低於此值 → 該視窗無效
 
@@ -52,7 +52,8 @@ JUMP_RANGE = 0.35            # hip_rise_max - hip_rise_min 超過此值才算跳
 # 蹲下
 SQUAT_DROP = -0.3            # hip_rise_mean 低於此值（髖部比站立低 0.3 個肩寬）
 # 手臂判定
-ARM_RAISED_MIN = 25          # 肩角 >= 此值才算舉起
+ARM_RAISED_MIN = 30          # 肩角 >= 此值才算舉起（主手）
+OTHER_ARM_RAISED_MIN = 40    # 「另一隻手」門檻：只用於「兩手同舉→none」判斷，防止身體傾斜誤觸發
 ELBOW_STRAIGHT_MIN = 140     # 肘角 >= 此值才算手臂打直
 ARM_STABLE_STD = 12          # 肩角 std <= 此值才算維持住（不是在移動中）
 # 角度分界（45/90/135/180 四級）
@@ -76,6 +77,19 @@ CONFIRM_WINDOWS = 3
 PROB_THRESHOLD = 0.7
 # 判定成立後在畫面顯示大字提示的持續時間（毫秒）
 CONFIRM_DISPLAY_MS = 1000
+
+# ---------- 遊戲（M4） ----------
+GAME_COUNTDOWN_MS = 3000     # 開局倒數長度（毫秒）
+GAME_PROMPT_MS = 3000        # 每題時間限制（毫秒）
+GAME_FEEDBACK_MS = 1000      # 成功/逾時回饋顯示時間（毫秒）
+GAME_WAIT_NEUTRAL_MS = 2000  # 等待回到中立姿勢的最長時間（毫秒）
+
+# ---------- 自動基準更新（M4） ----------
+# 每幀在預測為 none 且站穩時，以 EMA 緩慢修正 base_hip_y_px
+# alpha = 1 - exp(-dt / BASELINE_UPDATE_TAU)，不受 FPS 影響
+BASELINE_UPDATE_TAU = 15.0        # EMA 時間常數（秒）：~50s 修正 95%
+BASELINE_UPDATE_MAX_STD = 0.05    # 視窗內 hip_rise std 超過此值 → 不更新（身體晃動中）
+BASELINE_UPDATE_MAX_OFFSET = 0.3  # 視窗 hip_rise_mean 絕對值超過此值 → 不更新（蹲下/跳躍）
 
 # ---------- 分類器切換（預留給 M6 ML 分類器） ----------
 CLASSIFIER = "rule"          # "rule" | "ml"

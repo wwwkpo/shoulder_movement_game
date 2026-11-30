@@ -156,6 +156,62 @@ class TestJudge(unittest.TestCase):
         result = j.feed("left_45", 1.0, 100)
         self.assertEqual(result, ("left_45", 100))
 
+    # ------------------------------------------------------------------ #
+    # 冷卻機制（非 none 標籤）
+    # ------------------------------------------------------------------ #
+
+    def test_cooldown_same_non_none_label(self):
+        """非 none 標籤確認後，streak 中斷再重建相同標籤 → 冷卻擋住，不觸發。"""
+        j = Judge()
+        # 第一次確認
+        j.feed("left_45", 1.0, 100)
+        j.feed("left_45", 1.0, 200)
+        first = j.feed("left_45", 1.0, 300)
+        self.assertEqual(first, ("left_45", 300))
+
+        # streak 中斷
+        j.feed(None, 0.0, 400)
+
+        # 相同標籤重新累積 → 冷卻，不觸發
+        j.feed("left_45", 1.0, 500)
+        j.feed("left_45", 1.0, 600)
+        second = j.feed("left_45", 1.0, 700)
+        self.assertIsNone(second, "同標籤冷卻期間不應再觸發")
+
+    def test_none_not_affected_by_cooldown(self):
+        """none 標籤不受冷卻限制，streak 中斷後可再次確認。"""
+        j = Judge()
+        # 第一次確認 none
+        j.feed("none", 1.0, 100)
+        j.feed("none", 1.0, 200)
+        first = j.feed("none", 1.0, 300)
+        self.assertEqual(first, ("none", 300))
+
+        # streak 中斷
+        j.feed(None, 0.0, 400)
+
+        # none 再次累積 → 應再次觸發（no cooldown for none）
+        j.feed("none", 1.0, 500)
+        j.feed("none", 1.0, 600)
+        second = j.feed("none", 1.0, 700)
+        self.assertEqual(second, ("none", 700), "none 不受冷卻，應再次觸發")
+
+    def test_reset_clears_cooldown(self):
+        """reset() 清除冷卻，同標籤在 reset 後可再次確認。"""
+        j = Judge()
+        # 確認 squat → _last_label = "squat"
+        j.feed("squat", 1.0, 100)
+        j.feed("squat", 1.0, 200)
+        j.feed("squat", 1.0, 300)
+
+        j.reset()  # 清除冷卻
+
+        # reset 後同標籤可再次確認
+        j.feed("squat", 1.0, 400)
+        j.feed("squat", 1.0, 500)
+        result = j.feed("squat", 1.0, 600)
+        self.assertEqual(result, ("squat", 600), "reset 後冷卻應清除，同標籤應可再次確認")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

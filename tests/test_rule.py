@@ -222,6 +222,52 @@ def test_explain_format():
 
 # ------------------------------------------------------------------ #
 
+# ------------------------------------------------------------------ #
+# 測試 10：身體傾斜時左手 180° 不誤觸發「兩手同舉」
+
+def test_body_tilt_left_180():
+    """左手 180° + 右肩角 27°（身體傾斜）→ left_180，不觸發「兩手同舉」。
+    27° < OTHER_ARM_RAISED_MIN=40°，右手不算舉起，結果應為 left_180。
+    """
+    wf = {
+        "hip_rise_max": 0.0, "hip_rise_min": 0.0, "hip_rise_mean": 0.0,
+        "L_shoulder_angle_mean": 170.0, "L_shoulder_angle_std": 3.0,
+        "L_elbow_angle_mean": 170.0,
+        "R_shoulder_angle_mean": 27.0, "R_shoulder_angle_std": 2.0,
+        "R_elbow_angle_mean": 170.0,
+    }
+    label = classify(wf)
+    assert label == "left_180", (
+        f"左手 180°＋右肩傾斜 27° 應為 left_180，得 {label}\n"
+        f"  OTHER_ARM_RAISED_MIN={config.OTHER_ARM_RAISED_MIN}，R=27 < 40 → 不算舉起"
+    )
+    print("ok  身體傾斜（右肩 27°）時左手 180° → left_180")
+
+
+# ------------------------------------------------------------------ #
+# 測試 11：左手 180° + 右手真正舉起 → none
+
+def test_both_arms_truly_raised_none():
+    """左手 180° + 右手 50°（真正舉起）→ none。
+    50° >= OTHER_ARM_RAISED_MIN=40°，兩手同舉，結果應為 none。
+    """
+    wf = {
+        "hip_rise_max": 0.0, "hip_rise_min": 0.0, "hip_rise_mean": 0.0,
+        "L_shoulder_angle_mean": 170.0, "L_shoulder_angle_std": 3.0,
+        "L_elbow_angle_mean": 170.0,
+        "R_shoulder_angle_mean": 50.0, "R_shoulder_angle_std": 2.0,
+        "R_elbow_angle_mean": 170.0,
+    }
+    label = classify(wf)
+    assert label == "none", (
+        f"左手 180°＋右手 50°（真正舉起）應為 none，得 {label}\n"
+        f"  OTHER_ARM_RAISED_MIN={config.OTHER_ARM_RAISED_MIN}，R=50 >= 40 → 兩手同舉"
+    )
+    print("ok  左手 180°＋右手真正舉起（50°）→ none")
+
+
+# ------------------------------------------------------------------ #
+
 if __name__ == "__main__":
     test_none()
     test_left_arm_angles()
@@ -232,4 +278,6 @@ if __name__ == "__main__":
     test_squat()
     test_jump_priority_over_arm()
     test_explain_format()
+    test_body_tilt_left_180()
+    test_both_arms_truly_raised_none()
     print("全部通過")

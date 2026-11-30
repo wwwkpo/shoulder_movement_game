@@ -4,6 +4,7 @@
     python main.py                       # 預設 viewer 模式（M1 除錯畫面）
     python main.py --mode viewer         # M1 除錯畫面（骨架、角度、逐幀特徵）
     python main.py --mode classify       # M2 校正 + 即時分類 + M3 判定確認
+    python main.py --mode game           # M4 遊戲模式
     python main.py --video assets/xx.mp4 # 用影片檔（可重複測試）
     python main.py --mode classify --log # 輸出視窗特徵 + 逐幀特徵 CSV 到 outputs/
 
@@ -14,6 +15,10 @@
 
 classify 模式額外按鍵：
     c        隨時重新校正
+
+game 模式（RESULT 畫面）：
+    r        再玩一次
+    q        離開
 """
 import argparse
 import csv
@@ -24,10 +29,12 @@ import cv2
 
 import config
 import ui
-from calibration import Calibrator
+from calibration import Calibrator, baseline_update_ok
 from classifiers.rule import RuleClassifier
 from features import FEATURE_NAMES, compute_frame_features
+from game import Game, GameState
 from judge import Judge
+from logger import GameLogger
 from pose import PoseEstimator
 from source import FrameSource
 from window import SlidingWindow, WINDOW_FEATURE_NAMES
@@ -40,11 +47,12 @@ from window import SlidingWindow, WINDOW_FEATURE_NAMES
 def parse_args():
     parser = argparse.ArgumentParser(description="Stretch game")
     parser.add_argument(
-        "--mode", choices=["viewer", "classify"], default="viewer",
-        help="viewer=M1 除錯畫面；classify=M2 校正+即時分類（預設 viewer）",
+        "--mode", choices=["viewer", "classify", "game"], default="viewer",
+        help="viewer=M1 除錯畫面；classify=M2 校正+即時分類；game=M4 遊戲（預設 viewer）",
     )
     parser.add_argument("--video", help="影片檔路徑；不給就用 Webcam")
     parser.add_argument("--log", action="store_true", help="輸出特徵 CSV 到 outputs/")
+    parser.add_argument("--player", default="", help="玩家代號，記錄在 game_results CSV（game 模式）")
     return parser.parse_args()
 
 
@@ -135,9 +143,9 @@ def run_viewer(args):
 # M2 / M3 Classify 模式
 # ------------------------------------------------------------------ #
 
-# 逐幀特徵 CSV（供 tools/latency.py 計算姿勢到位時間）
-_FRAME_LOG_COLS = ["timestamp_ms", "valid", "hip_rise",
-                   "L_shoulder_angle", "R_shoulder_angle"]
+# 逐幀特徵 CSV（FEATURE_NAMES 全 12 個 + hip_rise + raw 兩欄）
+_FRAME_LOG_COLS = ["timestamp_ms", "valid", *FEATURE_NAMES,
+                   "hip_rise", "hip_y_px", "shoulder_width_px"]
 
 # 視窗特徵 CSV（含 confirmed 欄位）
 _WIN_LOG_COLS = ["timestamp_ms", "pred", "prob", "confirmed", *WINDOW_FEATURE_NAMES]
@@ -249,6 +257,7 @@ def run_classify(args):
     fps_smoothed = 0.0
     last_time = time.monotonic()
     display = None
+    can_update_baseline: bool = False   # 當前視窗允許更新 base_hip_y_px
 
     print("校正模式：請自然站立，等待 3 秒後開始分類。")
     print("按 c 可隨時重新校正，q 離開。")
@@ -319,21 +328,16 @@ def run_classify(args):
                     # 逐幀 CSV logging（校正完成後才記）
                     if frame_writer is not None:
                         if feat_ext is not None:
-                            frame_writer.writerow({
-                                "timestamp_ms": ts,
-                                "valid": 1,
-                                "hip_rise": feat_ext.get("hip_rise", ""),
-                                "L_shoulder_angle": features.get("L_shoulder_angle", ""),
-                                "R_shoulder_angle": features.get("R_shoulder_angle", ""),
-                            })
+                            row = {"timestamp_ms": ts, "valid": 1}
+                            row.update(features)                          # 12 個 FEATURE_NAMES
+                            row["hip_rise"] = feat_ext.get("hip_rise", "")
+                            row.update(raw)                               # hip_y_px, shoulder_width_px
+                            frame_writer.writerow(row)
                         else:
-                            frame_writer.writerow({
-                                "timestamp_ms": ts,
-                                "valid": 0,
-                                "hip_rise": "",
-                                "L_shoulder_angle": "",
-                                "R_shoulder_angle": "",
-                            })
+                            row = {"timestamp_ms": ts, "valid": 0}
+                            for col in [*FEATURE_NAMES, "hip_rise", "hip_y_px", "shoulder_width_px"]:
+                                row[col] = ""
+                            frame_writer.writerow(row)
 
                     # 分類 + 判定：只在視窗邊界（win.last_produced）才更新 Judge
                     # 若每幀都呼叫 judge.feed(None,...)，streak 會被立即重置
@@ -361,9 +365,17 @@ def run_classify(args):
                                 }
                                 row.update(win_result)
                                 win_writer.writerow(row)
+
+                            # 自動基準更新旗標：預測為 none 且站穩才允許 EMA 更新
+                            can_update_baseline = baseline_update_ok(prediction, win_result)
                         else:
                             # 視窗產生了但無效（有效幀不足或離位）→ 中斷 streak
                             judge.feed(None, 0.0, ts)
+                            can_update_baseline = False
+
+                    # 每幀 EMA 更新 base_hip_y_px（FPS 無關，使用實際 dt）
+                    if can_update_baseline and feat_ext is not None and calib is not None:
+                        calib.update_base_hip(raw["hip_y_px"], dt)
 
                     _draw_classify_hud(display, fps_smoothed, pose_status,
                                        prediction, explain_lines, out_of_position)
@@ -390,6 +402,7 @@ def run_classify(args):
                 explain_lines = []
                 out_of_position = False
                 confirm_until = 0.0
+                can_update_baseline = False
                 cal_msg = "請自然站立，校正中…"
                 print("重新校正中…")
     finally:
@@ -403,11 +416,206 @@ def run_classify(args):
 
 
 # ------------------------------------------------------------------ #
+# M4 Game 模式
+# ------------------------------------------------------------------ #
+
+def run_game(args):
+    """遊戲主迴圈：校正 → 倒數 → 20 題提示 → 結果畫面。"""
+    source    = FrameSource(args.video)
+    estimator = PoseEstimator()
+    classifier = RuleClassifier()
+    win   = SlidingWindow()
+    judge = Judge()
+    mirrored = config.MIRROR_DISPLAY
+    paused   = False
+
+    # 狀態
+    calibrating = True
+    calibrator  = Calibrator()
+    calib       = None
+    cal_msg     = "請自然站立，校正中…"
+    game: Game | None = None
+
+    prediction        = "---"
+    can_update_baseline = False
+    out_of_position   = False
+
+    fps_smoothed = 0.0
+    last_time    = time.monotonic()
+    display      = None
+
+    # M5 Logger
+    logger: GameLogger | None = GameLogger(args.player) if args.log else None
+    logged_result_count = 0  # 追蹤已記錄到 CSV 的結果數量
+
+    print("校正模式：請自然站立，等待 3 秒後開始遊戲。")
+    if logger is not None:
+        player_str = f"（玩家：{args.player}）" if args.player else ""
+        print(f"記錄模式已啟動{player_str}，結果將存到 outputs/")
+
+    def _reset_game():
+        """重建遊戲（再玩一次）。"""
+        nonlocal game, win, judge, can_update_baseline, prediction, logged_result_count
+        win   = SlidingWindow()
+        judge = Judge()
+        game  = Game(judge)
+        game.start(ts_ms=source.last_ts or 0)
+        can_update_baseline = False
+        prediction = "---"
+        logged_result_count = 0
+        if logger is not None:
+            logger.new_round()
+        print("遊戲重新開始。")
+
+    try:
+        while True:
+            if not paused:
+                frame, ts = source.read()
+                if frame is None:
+                    print("影片結束或讀不到畫面。")
+                    break
+
+                landmarks  = estimator.detect(frame, ts)
+                features   = raw = None
+                pose_status = "No person detected"
+                if landmarks is not None:
+                    features, raw, missing = compute_frame_features(landmarks)
+                    ui.draw_skeleton(frame, landmarks, config.VISIBILITY_THRESHOLD)
+                    pose_status = "Step back / full body" if missing else "OK"
+
+                display = cv2.flip(frame, 1) if mirrored else frame
+                if features is not None:
+                    ui.draw_angle_labels(display, landmarks, features, mirrored)
+
+                now = time.monotonic()
+                dt = now - last_time
+                last_time = now
+                if dt > 0:
+                    fps_smoothed = (0.9 * fps_smoothed + 0.1 / dt
+                                    if fps_smoothed else 1.0 / dt)
+
+                # ---- 校正 ----
+                if calibrating:
+                    cal_msg, done = calibrator.feed(ts, features, raw)
+                    if done:
+                        if calibrator.success:
+                            calib = calibrator.result
+                            calibrating = False
+                            # 校正完成 → 建立新遊戲
+                            win  = SlidingWindow()
+                            judge = Judge()
+                            game  = Game(judge)
+                            game.start(ts_ms=ts)
+                            print("校正成功，遊戲開始！")
+                        else:
+                            print(f"[校正失敗] {cal_msg}  → 自動重試")
+                            calibrator = Calibrator()
+
+                    h, w = display.shape[:2]
+                    ui.put_text_pil(display, cal_msg,
+                                    (w // 2 - 220, h // 2 - 20),
+                                    color=ui.YELLOW, font_size=36)
+                    ui.put_text(display, f"FPS {fps_smoothed:4.1f}", (10, 25))
+
+                # ---- 遊戲 ----
+                elif game is not None:
+                    feat_ext = None
+                    confirmed_label: str | None = None
+
+                    if features is not None and raw is not None:
+                        if calib.shoulder_width_ok(raw):
+                            out_of_position = False
+                            feat_ext = calib.add_hip_rise(features, raw)
+                            win_result = win.feed(ts, feat_ext)
+                        else:
+                            out_of_position = True
+                            win_result = win.feed(ts, None)
+                    else:
+                        out_of_position = False
+                        win_result = win.feed(ts, None)
+
+                    if win.last_produced:
+                        if win_result is not None and not out_of_position:
+                            prediction, prob = classifier.predict(win_result)
+                            judge_result = judge.feed(prediction, prob, ts)
+                            if judge_result is not None:
+                                confirmed_label = judge_result[0]
+                            can_update_baseline = baseline_update_ok(prediction, win_result)
+
+                            # Logger: 視窗特徵（PROMPT 時填入目標，其他狀態留空）
+                            if logger is not None:
+                                win_target = game.current_target or ""
+                                logger.log_window(
+                                    ts_ms=ts,
+                                    target=win_target,
+                                    pred=prediction,
+                                    prob=prob,
+                                    confirmed=confirmed_label is not None,
+                                    win_result=win_result,
+                                )
+                        else:
+                            judge.feed(None, 0.0, ts)
+                            can_update_baseline = False
+
+                    if can_update_baseline and feat_ext is not None and calib is not None:
+                        calib.update_base_hip(raw["hip_y_px"], dt)
+
+                    # 更新狀態機
+                    snapshot = game.update(ts, confirmed_label)
+
+                    # Logger: 記錄新完成的題目
+                    if logger is not None:
+                        results = snapshot["results"]
+                        while logged_result_count < len(results):
+                            r = results[logged_result_count]
+                            logger.log_result(
+                                prompt_idx=r["prompt_idx"],
+                                target=r["target"],
+                                result=r["result"],
+                                predicted=r["predicted"],
+                                reaction_time_ms=r["reaction_time_ms"],
+                                prompt_start_ms=r["prompt_start_ms"],
+                            )
+                            logged_result_count += 1
+
+                    # 繪製遊戲 HUD
+                    lm_for_ref = landmarks if not out_of_position else None
+                    ui.draw_game_hud(display, snapshot, pose_status,
+                                     fps_smoothed, lm_for_ref, mirrored)
+
+                    if snapshot["state"] == GameState.RESULT:
+                        ui.draw_result_screen(display, snapshot["results"])
+
+            if display is not None:
+                cv2.imshow(config.WINDOW_NAME, display)
+            key = cv2.waitKey(1) & 0xFF
+            if key in (ord("q"), 27):
+                break
+            if key == ord("m"):
+                mirrored = not mirrored
+            if key == ord(" "):
+                paused = not paused
+            if game is not None and game.state == GameState.RESULT and key == ord("r"):
+                _reset_game()
+
+    finally:
+        source.release()
+        estimator.close()
+        cv2.destroyAllWindows()
+        if logger is not None:
+            game_path, win_path = logger.close()
+            print(f"遊戲結果已存到：{game_path}")
+            print(f"視窗特徵已存到：{win_path}")
+
+
+# ------------------------------------------------------------------ #
 
 def main():
     args = parse_args()
     if args.mode == "classify":
         run_classify(args)
+    elif args.mode == "game":
+        run_game(args)
     else:
         run_viewer(args)
 
