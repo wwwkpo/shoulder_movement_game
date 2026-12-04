@@ -1,13 +1,31 @@
-# 課間 3 分鐘肩部伸展體感遊戲 — 雛型開發計畫（規則法版）
+# 課間 3 分鐘肩部伸展體感遊戲 — 開發計畫（規則法雛型 + 機器學習）
 
 > 給 Claude Code 的執行計畫。依里程碑順序實作，每個里程碑完成後跑測試並停下來，
 > 列出「需要使用者用 Webcam 實測確認的項目」，等使用者回報後再進行下一個。
+
+## 進度總覽（2026-12-04 更新）
+
+| 里程碑 | 內容 | 程式 | 需 Webcam 實測的項目 |
+|---|---|---|---|
+| M0–M1 | 環境、骨架、逐幀特徵 | ✅ | 骨架與角度顯示 |
+| M2 | 校正、滑動視窗、規則分類 | ✅ | 11 類逐一做、無動作腳本不誤判 |
+| M3 | 連續視窗判定、延遲量測 | ✅ | 0.5 / 1 秒視窗延遲 ≤ 1.5 秒 |
+| M4 | 遊戲狀態機與畫面 | ✅（字型、版面已修） | 遊戲畫面（字型修正後尚未用鏡頭確認） |
+| M5 | CSV 輸出 | ✅ | 5 人各玩一回合（≥ 17/20、≤ 1.5 秒） |
+| M6 | 錄製工具、ML 分類器、四方法比較、過渡實驗 | ✅ | **錄製工具尚未用鏡頭跑過；5 人資料未錄** |
+
+實測結果請記在這張表（或另開紀錄檔），目前 repo 裡沒有 M2–M5 的實測紀錄。
+
+- 單元測試：7 個測試檔全部通過（含 `tests/test_ml.py` 合成 3 位受試者完整流程）
+- 合成資料上的指標只代表流程能跑通，不能當成果；真正的比較要等 5 人資料
+- 本機環境：conda `stream`（Python 3.11.11、numpy 1.26.4、scikit-learn 1.9.1、xgboost 3.4.2）；
+  安裝新套件前先 dry-run，numpy 須維持 1.26.4（mediapipe 依賴的 tensorflow 2.15 需要 numpy 1.x）
 
 ## 0. 背景與範圍
 
 課程「影像辨識應用及動作辨識導論」期中專題。用筆電 Webcam + MediaPipe Pose 辨識手臂側舉角度與全身動作，做成「依提示做出指定伸展姿勢」的體感遊戲。
 
-**本計畫範圍：只做規則法雛型，確認整個遊戲能正常運作。** 機器學習之後再加，範圍只有 Logistic Regression 與 Random Forest（不做 XGBoost、不做深度學習），但架構必須預留介面（見 §2）。
+**範圍：先做規則法雛型確認遊戲能正常運作（M2–M5），再加機器學習（M6）。** 依期中提案比較四種方法：規則法、Logistic Regression、Random Forest、XGBoost（不做深度學習）。原計畫不做 XGBoost，M6 依提案改為納入。
 
 使用情境：
 - 單人、正面拍攝、室內光線充足；筆電放桌上，人退後約 2 公尺、全身入鏡
@@ -34,7 +52,8 @@
 ## 1. 環境與課程程式碼慣例
 
 - Python：使用 `pip install mediapipe` 能成功的版本（3.10–3.12 最保險；3.13 + mediapipe 0.10.32 也已測過可安裝）
-- 套件：見 `requirements.txt`（mediapipe、opencv-python、numpy、pandas、pillow）
+- 套件：見 `requirements.txt`（mediapipe、opencv-python、numpy、pandas、pillow；M6 加 scikit-learn、xgboost、joblib、matplotlib）
+- 本機開發一律用 conda `stream` 環境：`~/miniconda3/envs/stream/bin/python`（沒有 pytest，測試直接 `python tests/test_xxx.py`）
 - 模型檔：`models/pose_landmarker_full.task`（和課程 W2 同一個；FPS 不夠可換 `pose_landmarker_lite.task`）。
   沒有的話從 MediaPipe 官方下載：
   `https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task`
@@ -62,29 +81,39 @@
 stretch_game/
 ├── plan.md
 ├── requirements.txt
-├── config.py          # ✅ 已完成（M2 之後持續加參數）
-├── source.py          # ✅ 已完成：Webcam / 影片輸入，回傳 (frame, timestamp_ms)
-├── pose.py            # ✅ 已完成：PoseLandmarker 包裝，回傳 (33,4) [x_px, y_px, z, visibility]
-├── features.py        # ✅ 已完成：正規化、夾角、逐幀特徵
-├── ui.py              # ✅ 已完成：骨架、角度標示、HUD（M4 擴充）
-├── main.py            # ✅ 已完成：M1 除錯畫面（M2 起擴充成多模式）
-├── calibration.py     # M2：站立校正
-├── window.py          # M2：滑動視窗與統計
+├── config.py          # ✅ 所有參數（M6 加錄製、ML、字型候選清單）
+├── source.py          # ✅ Webcam / 影片輸入，回傳 (frame, timestamp_ms)
+├── pose.py            # ✅ PoseLandmarker 包裝，回傳 (33,4) [x_px, y_px, z, visibility]
+├── features.py        # ✅ 正規化、夾角、逐幀特徵
+├── ui.py              # ✅ 骨架、角度標示、遊戲 HUD、中文字型（快取、置中）
+├── main.py            # ✅ viewer / classify / game；--classifier rule|ml
+├── calibration.py     # ✅ M2 站立校正 + EMA 基準更新
+├── window.py          # ✅ M2 滑動視窗與統計（可指定視窗長度）
 ├── classifiers/
-│   ├── __init__.py
-│   ├── base.py        # M2
-│   └── rule.py        # M2
-├── judge.py           # M3：連續視窗確認
-├── game.py            # M4：遊戲狀態機
-├── logger.py          # M5：CSV 輸出
-├── models/            # 放 .task 模型檔（不進版控）
-├── outputs/           # 執行輸出
-└── tests/
-    ├── test_features.py   # ✅ 已完成，全部通過
-    ├── test_window.py     # M2
-    ├── test_rule.py       # M2
-    ├── test_judge.py      # M3
-    └── test_game.py       # M4
+│   ├── __init__.py    # ✅ make_classifier()
+│   ├── base.py        # ✅ M2 統一介面
+│   ├── rule.py        # ✅ M2 規則法
+│   └── ml.py          # ✅ M6 載入 .joblib 模型包
+├── judge.py           # ✅ M3 連續視窗確認
+├── game.py            # ✅ M4 遊戲狀態機
+├── logger.py          # ✅ M5 CSV 輸出
+├── tools/
+│   ├── latency.py     # ✅ M3 判定延遲
+│   ├── record.py      # ✅ M6 錄製工具（提示＋參考線＋自動標記）
+│   ├── dataset.py     # ✅ M6 逐幀 → 視窗資料集（含過渡視窗標記）
+│   ├── spot_check.py  # ✅ M6 目標 vs 實測角度、20% 抽查清單
+│   └── train_eval.py  # ✅ M6 四方法 LOSO 比較、過渡實驗
+├── data/raw/          # M6 錄製資料（進版控，交付物「標記資料集」）
+├── models/            # .task / .joblib 模型檔（不進版控）
+├── outputs/           # 執行輸出（不進版控）
+└── tests/             # ✅ 7 個測試檔全部通過
+    ├── test_features.py
+    ├── test_window.py
+    ├── test_rule.py
+    ├── test_calibration.py
+    ├── test_judge.py
+    ├── test_game.py
+    └── test_ml.py     # M6
 ```
 
 ## 3. 已完成部分（M0、M1）— 先驗證再往下
@@ -185,6 +214,42 @@ CALIBRATE → COUNTDOWN(3s) → PROMPT(3s) → FEEDBACK(1s) → WAIT_NEUTRAL →
 
 **需使用者實測**：5 位組員各玩一回合，記錄是否 ≥ 17/20、判定 ≤ 1.5 秒；所有失敗案例整理成「規則法失效案例」（之後說明為何需要機器學習）。
 
+### M6 — 資料錄製與機器學習（程式完成，待錄資料）
+
+**tools/record.py**（錄製）
+- 校正 → 倒數 → 每個試次：準備 `RECORD_PREP_MS = 1500` → 保持 `RECORD_HOLD_MS = 2000` → 休息 `RECORD_REST_MS = 1500`
+- 10 種動作各 `RECORD_TRIALS_PER_LABEL = 10` 次，打亂且不連續重複；之後依 §5 腳本錄無動作 6 段 × 10 秒
+- 保持階段自動標記為目標類別；`x` 作廢重錄、空白鍵暫停（本次重錄）；`--save-video` 存原始影片供抽查
+- 錄製期間與遊戲相同做髖部基準 EMA 更新，讓 hip_rise 與即時判定一致
+- 輸出 `data/raw/{受試者}_{時間}_frames.csv`（逐幀）與 `_trials.csv`（試次起訖、作廢、實測平均肩角）
+
+**tools/dataset.py**（離線切視窗）：只存逐幀，離線切成任意視窗長度，同一份錄製可比較 500 / 1000ms。
+視窗完全落在同一試次的保持段（或無動作腳本）才標記；其餘為過渡視窗，保留給即時判定模擬。
+
+**tools/spot_check.py**：各側舉類別目標角度 vs 實測平均肩角、角度落在其他等級的試次、隨機抽 20% 試次清單（含影片時間點）。
+
+**tools/train_eval.py**（四方法比較）
+- 規則法 / LR / RF / XGBoost，留一人交叉驗證（每位受試者輪流當測試者）
+- 視窗層級：Macro-F1、漏判率、誤判率、相鄰容忍準確率、推論時間、混淆矩陣、各類別 F1、各測試者 F1
+- 試次層級（模擬 judge）：試次命中率、判定延遲（保持開始 → 判定成立）、無動作每分鐘誤觸發
+- 特徵重要度（RF、XGB）、深度 4 決策樹門檻（`tree_rules_*.txt`，和人工規則比較）
+- `report.md` 自動檢查成功標準：Macro-F1 ≥ 0.80、漏判 / 誤判低於規則法、延遲 ≤ 1.5 秒
+- XGBoost 用 `tree_method="exact"`：預設 hist 的切點貼在資料群邊緣，新受試者角度偏 4° 就會判錯
+- 訓練權重 `sample_weights()`：每類總權重相同；none 內部過渡 / 腳本比例由 `TRANSITION_NONE_SHARE` 控制
+
+**過渡實驗**（`--transition-none`）：每個 ML 方法另跑 `{method}_tr`，把舉手 / 放下途中的視窗當 none 訓練，
+教模型「手還在動不算」（對應規則法的肩角 std 條件）。測試集不變；新指標 `transition_false_rate`。
+保持開始前 `TRANSITION_MARGIN_MS = 300` 內的視窗不算過渡；過渡視窗數量約為腳本的 4 倍，
+none 內部預設各佔一半權重（`TRANSITION_NONE_SHARE = 0.5`）。
+
+**遊戲切換**：`python main.py --mode game --classifier ml --model models/ml_rf_500.joblib`，視窗長度自動跟著模型。
+
+**需使用者實測**：
+1. `python main.py --mode game` 確認遊戲畫面（中文、參考線、下方提示是否擋到身體）
+2. `python tools/record.py --subject S1 --save-video` 先錄一位，確認提示、參考線、存檔正常
+3. 5 位受試者錄完 → `python tools/spot_check.py` 抽查 → `python tools/train_eval.py --transition-none --save-models`
+4. 依 `report.md` 決定遊戲用規則法或 ML（備案 2：ML 未優於規則法則維持規則法）；`TRANSITION_NONE_SHARE` 可試 0.25 / 0.5 / 0.75
+
 ## 5. 「無動作」測試腳本（每人 1 分鐘）
 
 | 時間 | 動作 | 容易被誤判成 |
@@ -199,14 +264,18 @@ CALIBRATE → COUNTDOWN(3s) → PROMPT(3s) → FEEDBACK(1s) → WAIT_NEUTRAL →
 ## 6. 給 Claude Code 的工作規則
 
 - **GitHub Repo**：`https://github.com/wwwkpo/shoulder_movement_game.git`（固定，每次 push 都推到這裡）
-- 依 M2 → M5 順序；每個里程碑完成後：跑 `tests/` 全部測試 → 列出改了哪些檔案 → 列出需要使用者 Webcam 實測的項目 → **停下來等回報**
+- 依 M2 → M6 順序；每個里程碑完成後：跑 `tests/` 全部測試 → 列出改了哪些檔案 → 列出需要使用者 Webcam 實測的項目 → **停下來等回報**
 - 沒有鏡頭可用時，以合成資料單元測試 + `--video` 模式驗證；不要假設實測結果
 - 不更動 `features.py` 的座標約定與 `FEATURE_NAMES` 既有順序（可以往後新增）
 - 新參數一律加到 `config.py` 並附中文註解
 - 程式註解用繁體中文，畫面文字用中文（PIL），除錯畫面可用英文
-- 不實作機器學習；只確保 `classifiers/base.py` 介面與 `window_features` CSV 格式能讓之後直接接上
+- ML 分類器一律實作 `classifiers/base.py` 介面；規則法與 ML 吃同一份視窗特徵（`WINDOW_FEATURE_NAMES`）
+- 本機執行用 conda `stream` 環境；不要用 `conda install` 動到 numpy（見進度總覽）
 
-## 7. 之後（不在本計畫範圍）
+## 7. 尚未完成
 
-- 錄製工具：沿用 M4 的提示與參考線畫面，加上自動記錄類別與起訖時間
-- `classifiers/ml.py`：讀 `window_features` CSV 訓練 Logistic Regression 與 Random Forest（不做 XGBoost），留一人交叉驗證，實作同一個 `predict()` 介面
+- 5 位受試者實際錄製（500 段動作 + 5 分鐘無動作）、人工抽查 20%
+- 用真實資料跑 `train_eval.py`，撰寫分析：相鄰角度混淆、規則法 vs ML 各自擅長的類別、視窗長度選擇、新玩家泛化
+- 依結果決定遊戲分類器；必要時用 `tree_rules_*.txt` 回頭調整規則法門檻
+- 實測紀錄（每人一回合 ≥ 17/20、≤ 1.5 秒）、Demo 影片、書面報告
+- 附加功能（提案範圍外，有時間再做）：30° 細分、雙手組合動作、自動調整速度、音效與成績圖表
