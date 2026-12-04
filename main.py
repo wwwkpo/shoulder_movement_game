@@ -183,8 +183,8 @@ def _open_classify_loggers():
 def _draw_calibrating(display, cal_msg: str, pose_status: str, fps: float):
     """校正期間 overlay：中文大字提示 + FPS + 姿態狀態。"""
     h, w = display.shape[:2]
-    ui.put_text_pil(display, cal_msg, (w // 2 - 220, h // 2 - 20),
-                    color=ui.YELLOW, font_size=36)
+    ui.put_text_pil(display, cal_msg, (w // 2, h - ui.BOTTOM_MSG_OFFSET),
+                    color=ui.YELLOW, font_size=36, center=True)
     ui.put_text(display, f"FPS {fps:4.1f}", (10, 25))
     ok = pose_status == "OK"
     ui.put_text(display, pose_status, (10, 52), ui.GREEN if ok else ui.RED, 0.65, 2)
@@ -200,8 +200,8 @@ def _draw_classify_hud(display, fps: float, pose_status: str,
     ui.put_text(display, f"FPS {fps:4.1f}", (10, 25))
     ui.put_text(display, pose_status, (10, 52), ui.GREEN if ok else ui.RED, 0.65, 2)
 
-    ui.put_text_pil(display, f"預測：{prediction}", (w // 2 - 100, h - 65),
-                    color=(128, 255, 0), font_size=36)
+    ui.put_text_pil(display, f"預測：{prediction}", (w // 2, h - 65),
+                    color=(128, 255, 0), font_size=36, center=True)
 
     x_explain = max(w - 430, w // 2 + 10)
     y = 30
@@ -213,8 +213,8 @@ def _draw_classify_hud(display, fps: float, pose_status: str,
 
     if out_of_position:
         ui.put_text_pil(display, "請回到原位或按 c 重新校正",
-                        (w // 2 - 230, h // 2 - 25),
-                        color=ui.RED, font_size=34)
+                        (w // 2, h // 2 - 25),
+                        color=ui.RED, font_size=34, center=True)
 
 
 def _draw_confirm_overlay(display, label: str):
@@ -227,8 +227,8 @@ def _draw_confirm_overlay(display, label: str):
     cv2.addWeighted(overlay, 0.5, display, 0.5, 0, display)
     # 判定結果大字（中文）
     ui.put_text_pil(display, f"判定：{label}",
-                    (w // 2 - 180, h // 2 - 45),
-                    color=ui.GREEN, font_size=56)
+                    (w // 2, h // 2 - 45),
+                    color=ui.GREEN, font_size=56, center=True)
 
 
 def run_classify(args):
@@ -524,8 +524,8 @@ def run_game(args):
 
                     h, w = display.shape[:2]
                     ui.put_text_pil(display, cal_msg,
-                                    (w // 2 - 220, h // 2 - 20),
-                                    color=ui.YELLOW, font_size=36)
+                                    (w // 2, h - ui.BOTTOM_MSG_OFFSET),
+                                    color=ui.YELLOW, font_size=36, center=True)
                     ui.put_text(display, f"FPS {fps_smoothed:4.1f}", (10, 25))
 
                 # ---- 遊戲 ----

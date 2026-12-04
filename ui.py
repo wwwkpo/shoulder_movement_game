@@ -63,21 +63,67 @@ def draw_angle_labels(frame, landmarks, features, mirrored):
         put_text(frame, f"{features[name]:.0f}", (int(x) + 8, int(y) - 8), YELLOW, 0.6, 2)
 
 
+_FONT_CACHE: dict[int, object] = {}
+_FONT_PATH: str | None = None
+_FONT_SEARCHED = False
+
+
+def find_font_path() -> str | None:
+    """回傳 config.FONT_CANDIDATES 中第一個存在的字型檔；都沒有時回傳 None（只找一次）。"""
+    global _FONT_PATH, _FONT_SEARCHED
+    if not _FONT_SEARCHED:
+        import os
+        import config
+        _FONT_PATH = next((p for p in config.FONT_CANDIDATES if os.path.isfile(p)), None)
+        _FONT_SEARCHED = True
+        if _FONT_PATH is None:
+            print("[ui] 找不到中文字型，畫面文字退回英文；請在 config.FONT_CANDIDATES 加入字型路徑")
+    return _FONT_PATH
+
+
+def _get_font(font_size: int):
+    """依字級快取 ImageFont；找不到中文字型時回傳 None。"""
+    if font_size not in _FONT_CACHE:
+        from PIL import ImageFont
+        path = find_font_path()
+        try:
+            _FONT_CACHE[font_size] = ImageFont.truetype(path, font_size) if path else None
+        except (IOError, OSError):
+            _FONT_CACHE[font_size] = None
+    return _FONT_CACHE[font_size]
+
+
+def text_width_pil(text: str, font_size: int) -> int:
+    """文字以 put_text_pil 繪製時的寬度（像素）；沒有中文字型時估算。"""
+    font = _get_font(font_size)
+    if font is None:
+        return int(len(text) * font_size * 0.5)
+    x0, _, x1, _ = font.getbbox(text)
+    return int(x1 - x0)
+
+
 def put_text_pil(frame, text: str, org: tuple[int, int],
-                 color: tuple[int, int, int] = WHITE, font_size: int = 28):
+                 color: tuple[int, int, int] = WHITE, font_size: int = 28,
+                 center: bool = False):
     """用 PIL 在 frame 上繪製中文文字（帶黑底以提高可讀性）。
     找不到字型或 PIL 不可用時退回 put_text（僅顯示 ASCII）。
-    org 為左上角座標 (x, y)，color 為 BGR。
+    org 為左上角座標 (x, y)；center=True 時 org[0] 為水平中心。color 為 BGR。
+    空白字串不繪製（避免只畫出一塊黑底）。
     """
+    if not text.strip():
+        return
+    if center:
+        org = (int(org[0] - text_width_pil(text, font_size) / 2), org[1])
+    font = _get_font(font_size)
+    if font is None:
+        # 沒有中文字型：PIL 預設字型也不能顯示中文，直接退回 ASCII
+        ascii_text = text.encode("ascii", "ignore").decode("ascii")
+        put_text(frame, ascii_text, (org[0], org[1] + font_size), color, font_size / 40, 2)
+        return
     try:
-        from PIL import Image, ImageDraw, ImageFont
-        import config
+        from PIL import Image, ImageDraw
         pil_img = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
         draw = ImageDraw.Draw(pil_img)
-        try:
-            font = ImageFont.truetype(config.FONT_PATH, font_size)
-        except (IOError, OSError):
-            font = ImageFont.load_default()
         x, y = org
         bbox = draw.textbbox((x, y), text, font=font)
         draw.rectangle([bbox[0] - 3, bbox[1] - 3, bbox[2] + 3, bbox[3] + 3], fill=(0, 0, 0))
@@ -104,6 +150,7 @@ _LABEL_ZH: dict[str, str] = {
 }
 
 CYAN   = (255, 220,   0)   # BGR
+BOTTOM_MSG_OFFSET = 110     # 底部提示文字距畫面下緣（像素），在倒數條上方、不擋身體
 ORANGE = (  0, 165, 255)
 
 
@@ -224,7 +271,7 @@ def draw_game_hud(frame, snapshot: dict, pose_status: str, fps: float,
     if state == GameState.COUNTDOWN:
         secs = math.ceil(snapshot["time_left_ms"] / 1000)
         put_text_pil(frame, f"準備…{secs}",
-                     (w // 2 - 60, h // 2 - 30), YELLOW, 52)
+                     (w // 2, h // 2 - 30), YELLOW, 52, center=True)
         return
 
     if state in (GameState.PROMPT, GameState.FEEDBACK, GameState.WAIT_NEUTRAL):
@@ -232,12 +279,14 @@ def draw_game_hud(frame, snapshot: dict, pose_status: str, fps: float,
         total = snapshot["n_prompts"]
 
         # 題號
-        put_text(frame, f"Q{idx}/{total}", (w // 2 - 35, 28), WHITE, 0.65, 2)
+        q_str = f"Q{idx}/{total}"
+        (q_w, _), _ = cv2.getTextSize(q_str, cv2.FONT_HERSHEY_SIMPLEX, 0.65, 2)
+        put_text(frame, q_str, (w // 2 - q_w // 2, 28), WHITE, 0.65, 2)
 
         # 目標提示（中央上方）
         if target:
             put_text_pil(frame, f"做：{label_zh(target)}",
-                         (w // 2 - 110, 50), CYAN, 42)
+                         (w // 2, 50), CYAN, 42, center=True)
 
         # 目標角度參考線（只在 PROMPT）
         if state == GameState.PROMPT and landmarks is not None and target:
@@ -259,8 +308,9 @@ def draw_game_hud(frame, snapshot: dict, pose_status: str, fps: float,
 
         # WAIT_NEUTRAL 提示
         if state == GameState.WAIT_NEUTRAL:
+            # 放在畫面下方，不擋住身體
             put_text_pil(frame, "請放鬆站好",
-                         (w // 2 - 100, h // 2 - 20), YELLOW, 36)
+                         (w // 2, h - BOTTOM_MSG_OFFSET), YELLOW, 36, center=True)
 
 
 def _draw_feedback_overlay(frame, result: str | None) -> None:
@@ -275,10 +325,10 @@ def _draw_feedback_overlay(frame, result: str | None) -> None:
 
     if result == "correct":
         put_text_pil(frame, "正確！",
-                     (w // 2 - 80, h // 2 - 30), GREEN, 56)
+                     (w // 2, h // 2 - 30), GREEN, 56, center=True)
     else:
         put_text_pil(frame, "逾時",
-                     (w // 2 - 60, h // 2 - 30), RED, 56)
+                     (w // 2, h // 2 - 30), RED, 56, center=True)
 
 
 def draw_result_screen(frame, results: list[dict]) -> None:
@@ -315,9 +365,11 @@ def draw_result_screen(frame, results: list[dict]) -> None:
             lines.append(f"  {label_zh(label)}  × {cnt}")
     lines += ["", "r = 再玩一次    q = 離開"]
 
+    # 整塊文字以最寬一行置中、各行靠左對齊；空行只留間距
+    x = (w - max(text_width_pil(line, 30) for line in lines)) // 2
     y = h // 2 - len(lines) * 22
     for line in lines:
-        put_text_pil(frame, line, (w // 2 - 160, y), WHITE, 30)
+        put_text_pil(frame, line, (x, y), WHITE, 30)
         y += 44
 
 

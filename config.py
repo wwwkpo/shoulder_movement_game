@@ -64,11 +64,18 @@ ARM_ANGLE_BOUNDARIES = (67.5, 112.5, 145.0)
 SHOULDER_WIDTH_DRIFT_RATIO = 0.25
 
 # ---------- 字型（classify 模式中文 HUD；M4 遊戲畫面沿用） ----------
-# Windows：微軟正黑體；macOS：蘋方；找不到時 put_text_pil 退回英文
-FONT_PATH_WIN = "C:/Windows/Fonts/msjh.ttc"
-FONT_PATH_MAC = "/System/Library/Fonts/PingFang.ttc"
-import platform as _platform
-FONT_PATH = FONT_PATH_WIN if _platform.system() == "Windows" else FONT_PATH_MAC
+# 依序嘗試，取第一個存在的字型檔（ui.py 載入一次後快取）；全部找不到時 put_text_pil 退回英文
+# 新版 macOS 的蘋方不在 /System/Library/Fonts，所以後面接黑體、冬青黑體、Arial Unicode
+FONT_CANDIDATES = [
+    "C:/Windows/Fonts/msjh.ttc",                          # Windows 微軟正黑體
+    "C:/Windows/Fonts/msyh.ttc",                          # Windows 微軟雅黑
+    "/System/Library/Fonts/PingFang.ttc",                 # macOS 蘋方（舊版路徑）
+    "/System/Library/Fonts/STHeiti Medium.ttc",           # macOS 黑體
+    "/System/Library/Fonts/Hiragino Sans GB.ttc",         # macOS 冬青黑體
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    "/Library/Fonts/Arial Unicode.ttf",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",  # Linux
+]
 
 # ---------- 判定機制（M3） ----------
 # 連續 N 個有效視窗相同預測 → 判定成立
