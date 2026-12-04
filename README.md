@@ -133,9 +133,14 @@ stretch_game/
 ├── config.py            # 所有可調參數（門檻、視窗長度、字型路徑等）
 ├── classifiers/
 │   ├── base.py          # 分類器抽象介面
-│   └── rule.py          # 規則法分類器（jump > squat > 手臂 > none）
+│   ├── rule.py          # 規則法分類器（jump > squat > 手臂 > none）
+│   └── ml.py            # M6 ML 分類器（載入 .joblib 模型包）
 ├── tools/
-│   └── latency.py       # 從 CSV 計算各類別判定延遲
+│   ├── latency.py       # 從 CSV 計算各類別判定延遲
+│   ├── record.py        # M6 錄製工具（提示＋參考線＋自動標記）
+│   ├── dataset.py       # M6 逐幀 → 視窗資料集
+│   ├── spot_check.py    # M6 人工抽查清單、角度對照
+│   └── train_eval.py    # M6 四方法 LOSO 比較
 ├── tests/               # 62 個單元測試（無需鏡頭）
 │   ├── test_features.py
 │   ├── test_window.py
@@ -188,6 +193,31 @@ jump → squat → 手臂舉起（左/右 × 45/90/135/180°）→ none
 
 ---
 
+## 資料錄製與機器學習（M6）
+
+本機一律使用 conda `stream` 環境（下列 `python` 指 `~/miniconda3/envs/stream/bin/python`）。
+
+```bash
+# 1. 錄製：每位受試者 10 種動作 × 10 次 + 無動作腳本 60 秒（約 9 分鐘）
+python tools/record.py --subject S1 --save-video
+#    x = 作廢目前試次並重錄；空白鍵 = 暫停（繼續時本次重錄）；q = 存檔結束
+
+# 2. 抽查：目標角度 vs 實測角度，抽 20% 試次對照影片
+python tools/spot_check.py
+
+# 3. 評估：規則法 / LR / RF / XGBoost，留一人交叉驗證，比較 500 與 1000ms 視窗
+python tools/train_eval.py --save-models
+
+# 4. 遊戲改用 ML 模型（視窗長度自動跟著模型）
+python main.py --mode game --classifier ml --model models/ml_rf_500.joblib
+```
+
+- 錄製只存逐幀特徵（`data/raw/*_frames.csv`），`tools/dataset.py` 離線切視窗；同一份錄製可比較不同視窗長度。
+- 視窗完全落在「保持」階段才標記為該動作；擺姿勢、放下的過渡視窗不當訓練資料，但會用來模擬即時判定（試次命中率、判定延遲）。
+- 評估輸出在 `outputs/eval_時間/`：`summary.csv`、`report.md`（含成功標準檢查）、混淆矩陣、各類別 F1、各測試者 F1、特徵重要度、決策樹門檻（`tree_rules_*.txt`，和人工規則比較）。
+
+---
+
 ## 開發進度
 
 | 里程碑 | 內容 | 狀態 |
@@ -198,6 +228,7 @@ jump → squat → 手臂舉起（左/右 × 45/90/135/180°）→ none
 | M3 | 連續視窗判定機制、overlay | ✅ 完成 |
 | M4 | 遊戲狀態機、完整 UI | ✅ 完成 |
 | M5 | CSV 輸出、自我驗收 | ✅ 完成 |
+| M6 | 錄製工具、ML 分類器（LR / RF / XGBoost）、留一人交叉驗證評估 | 🔧 程式完成，待錄資料 |
 
 ---
 

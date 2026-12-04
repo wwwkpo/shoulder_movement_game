@@ -93,3 +93,25 @@ BASELINE_UPDATE_MAX_OFFSET = 0.3  # 視窗 hip_rise_mean 絕對值超過此值 �
 
 # ---------- 分類器切換（預留給 M6 ML 分類器） ----------
 CLASSIFIER = "rule"          # "rule" | "ml"
+
+# ---------- 資料錄製（M6，tools/record.py） ----------
+DATA_DIR = BASE_DIR / "data"           # 錄製資料根目錄（raw/ 底下放逐幀 CSV）
+RECORD_TRIALS_PER_LABEL = 10           # 每種動作每人錄幾次
+RECORD_PREP_MS = 1500                  # 提示出現 → 開始保持（擺到位的時間，此段不當訓練資料）
+RECORD_HOLD_MS = 2000                  # 保持姿勢時間（此段視窗標記為目標類別）
+RECORD_REST_MS = 1500                  # 放下休息時間（不當訓練資料）
+RECORD_NONE_SEGMENT_MS = 10000         # 無動作腳本每段長度（6 段共 60 秒）
+# 無動作腳本：(代號, 畫面提示)；依序錄製，全部標記為 none
+RECORD_NONE_SCRIPT = [
+    ("stand",        "自然站立"),
+    ("walk",         "原地走動"),
+    ("sway",         "身體小幅晃動"),
+    ("scratch_head", "抓頭、整理頭髮"),
+    ("adjust",       "調整站姿"),
+    ("arm_swing",    "手臂自然擺動"),
+]
+
+# ---------- 機器學習（M6，classifiers/ml.py、tools/train_eval.py） ----------
+# --classifier ml 時預設載入的模型檔（由 tools/train_eval.py --save-models 產生）
+ML_MODEL_PATH = BASE_DIR / "models" / "ml_rf_500.joblib"
+ML_RANDOM_STATE = 42                   # 模型隨機種子（讓結果可重現）

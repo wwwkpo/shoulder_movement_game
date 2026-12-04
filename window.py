@@ -67,7 +67,10 @@ class SlidingWindow:
             # result 為 dict（有效視窗）或 None（無效視窗或尚未到輸出時間）
     """
 
-    def __init__(self):
+    def __init__(self, window_ms: int | None = None, stride_ms: int | None = None):
+        # 視窗長度 / 步距：預設讀 config；離線建資料集時可指定（比較 500 / 1000ms）
+        self.window_ms = window_ms if window_ms is not None else config.WINDOW_MS
+        self.stride_ms = stride_ms if stride_ms is not None else config.WINDOW_STRIDE_MS
         # 緩衝：每項為 (timestamp_ms, features_dict_or_None)
         self._buffer: deque[tuple[int, dict | None]] = deque()
         self._next_output_ts: int | None = None   # 下一次該輸出視窗的時間戳
@@ -98,21 +101,21 @@ class SlidingWindow:
         if self._next_output_ts is None:
             # 第一次：等到距第一幀已累積完整 WINDOW_MS 才開始輸出
             # 注意：不能用 buffer[0][0] 判斷，因為 _trim 後 earliest_ts 已前移
-            if timestamp_ms - self._start_ts < config.WINDOW_MS:
+            if timestamp_ms - self._start_ts < self.window_ms:
                 return None
             self._next_output_ts = timestamp_ms
 
         if timestamp_ms < self._next_output_ts:
             return None
 
-        self._next_output_ts = timestamp_ms + config.WINDOW_STRIDE_MS
+        self._next_output_ts = timestamp_ms + self.stride_ms
         self._last_produced = True    # 本次確實產生了視窗（不論有效無效）
         return self._compute_window()
 
     # ------------------------------------------------------------------ #
     def _trim(self, current_ts: int):
         """移除超出視窗長度的舊幀。"""
-        cutoff = current_ts - config.WINDOW_MS
+        cutoff = current_ts - self.window_ms
         while self._buffer and self._buffer[0][0] < cutoff:
             self._buffer.popleft()
 

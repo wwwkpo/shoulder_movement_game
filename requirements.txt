@@ -3,3 +3,7 @@ opencv-python
 numpy
 pandas
 pillow
+scikit-learn
+xgboost
+joblib
+matplotlib

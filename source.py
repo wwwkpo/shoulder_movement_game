@@ -45,6 +45,11 @@ class FrameSource:
         h = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         return w, h
 
+    @property
+    def last_ts(self):
+        """最近一次 read() 回傳的時間戳（毫秒）；尚未讀取時為 None。"""
+        return self._last_ts if self._last_ts >= 0 else None
+
     def read(self):
         """回傳 (frame_bgr, timestamp_ms)；讀不到時回傳 (None, None)。"""
         ok, frame = self.cap.read()

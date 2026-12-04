@@ -1,0 +1,429 @@
+"""四種方法比較：規則法 / Logistic Regression / Random Forest / XGBoost（M6）。
+
+用法：
+    python tools/train_eval.py                                   # 讀 data/raw，比較 500 與 1000ms 視窗
+    python tools/train_eval.py --window-ms 500 --methods rule rf
+    python tools/train_eval.py --save-models                     # 另外用全部受試者訓練並存模型到 models/
+
+驗證：留一人交叉驗證（LOSO），每位受試者輪流當測試者（規則法不需訓練，同樣逐人評估）。
+
+輸出（outputs/eval_YYYYmmdd_HHMMSS/）：
+    summary.csv                 各方法 × 視窗長度的指標總表
+    per_class_{w}.csv           各類別 F1（比較規則法與 ML 各自擅長的類別）
+    confusion_{method}_{w}.csv / .png   混淆矩陣
+    per_subject_{w}.csv         每位測試者的 Macro-F1（新玩家泛化能力）
+    feature_importance_{w}.csv  RF / XGB 特徵重要度
+    tree_rules_{w}.txt          淺層決策樹學出的門檻（和人工規則比較）
+    report.md                   以上重點整理 + 成功標準檢查
+
+指標定義（視窗層級，只算有標記的視窗）：
+    macro_f1      各類別 F1 平均（主要指標）
+    miss_rate     漏判率：真實為動作（非 none）的視窗被判成其他類別的比例
+    false_rate    誤判率：真實為 none 的視窗被判成任何動作的比例
+    adjacent_acc  相鄰容忍準確率：同一手、角度差一級（例 90↔135）也算對
+    infer_ms      單一視窗推論時間（中位數，毫秒）
+試次層級（模擬即時判定：連續 CONFIRM_WINDOWS 個視窗相同且 prob > PROB_THRESHOLD）：
+    trial_hit_rate   動作試次在 prep+hold 期間判定成立為目標類別的比例
+    latency_ms       判定成立時間 − 保持開始時間（中位數；> 0 表示到位後多久判定）
+    false_per_min    無動作腳本期間每分鐘誤觸發（判定成立為非 none）的次數
+"""
+import argparse
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import config  # noqa: E402
+from classifiers.ml import save_bundle  # noqa: E402
+from classifiers.rule import RuleClassifier  # noqa: E402
+from game import GAME_LABELS  # noqa: E402
+from judge import Judge  # noqa: E402
+from tools.dataset import build_dataset, labeled  # noqa: E402
+from window import WINDOW_FEATURE_NAMES  # noqa: E402
+
+ALL_LABELS = GAME_LABELS + ["none"]
+METHODS = ["rule", "lr", "rf", "xgb"]
+_GRADES = [45, 90, 135, 180]
+
+
+# ------------------------------------------------------------------ #
+# 模型
+
+def make_model(method: str):
+    rs = config.ML_RANDOM_STATE
+    if method == "lr":
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.pipeline import make_pipeline
+        from sklearn.preprocessing import StandardScaler
+        return make_pipeline(StandardScaler(),
+                             LogisticRegression(max_iter=3000, class_weight="balanced"))
+    if method == "rf":
+        from sklearn.ensemble import RandomForestClassifier
+        return RandomForestClassifier(n_estimators=300, min_samples_leaf=2,
+                                      class_weight="balanced", n_jobs=-1, random_state=rs)
+    if method == "xgb":
+        from xgboost import XGBClassifier
+        return XGBClassifier(n_estimators=300, max_depth=4, learning_rate=0.1,
+                             subsample=0.8, colsample_bytree=0.8,
+                             # exact：切點取兩側資料中點；預設 hist 的切點貼在資料群邊緣，
+                             # 新受試者角度稍有偏移就會掉到另一類（資料量小，exact 也夠快）
+                             tree_method="exact",
+                             eval_metric="mlogloss", n_jobs=4, random_state=rs)
+    if method == "tree":
+        from sklearn.tree import DecisionTreeClassifier
+        return DecisionTreeClassifier(max_depth=4, min_samples_leaf=5,
+                                      class_weight="balanced", random_state=rs)
+    raise ValueError(method)
+
+
+def fit_bundle(method: str, train: pd.DataFrame, window_ms: int, stride_ms: int) -> dict:
+    """訓練一個模型，回傳 MLClassifier 可載入的模型包。
+
+    類別用整數編碼（XGBoost 要求 0..k-1 連續），只含訓練資料中出現的類別。
+    類別權重：LR / RF / tree 用 class_weight="balanced"；XGBoost 用 sample_weight。
+    """
+    classes = [c for c in ALL_LABELS if c in set(train["label"])]
+    y = train["label"].map({c: i for i, c in enumerate(classes)}).to_numpy()
+    X = train[WINDOW_FEATURE_NAMES].to_numpy(dtype=float)
+    model = make_model(method)
+    if method == "xgb":
+        from sklearn.utils.class_weight import compute_sample_weight
+        model.fit(X, y, sample_weight=compute_sample_weight("balanced", y))
+    else:
+        model.fit(X, y)
+    if method == "rf":
+        model.set_params(n_jobs=1)   # 即時推論一次只送一個視窗，多執行緒反而變慢
+    return {"method": method, "model": model, "classes": classes,
+            "feature_names": list(WINDOW_FEATURE_NAMES),
+            "window_ms": window_ms, "stride_ms": stride_ms,
+            "trained_subjects": sorted(train["subject"].unique().tolist()),
+            "created": datetime.now().isoformat(timespec="seconds")}
+
+
+def predict_df(method: str, bundle: dict | None, df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+    """對 df 每列（需為有效視窗）預測，回傳 (labels, probs)。"""
+    if len(df) == 0:
+        return np.array([], dtype=object), np.array([])
+    if method == "rule":
+        rule = RuleClassifier()
+        out = [rule.predict(r) for r in df[WINDOW_FEATURE_NAMES].to_dict("records")]
+        return np.array([o[0] for o in out], dtype=object), np.array([o[1] for o in out])
+    proba = bundle["model"].predict_proba(df[WINDOW_FEATURE_NAMES].to_numpy(dtype=float))
+    idx = proba.argmax(axis=1)
+    classes = np.array(bundle["classes"], dtype=object)
+    return classes[idx], proba[np.arange(len(idx)), idx]
+
+
+def inference_ms(method: str, bundle: dict | None, df: pd.DataFrame, n: int = 200) -> float:
+    """單一視窗推論時間（模擬即時：一次只送一個視窗）。"""
+    rows = df[WINDOW_FEATURE_NAMES].head(n)
+    if len(rows) == 0:
+        return float("nan")
+    times = []
+    if method == "rule":
+        rule = RuleClassifier()
+        for r in rows.to_dict("records"):
+            t0 = time.perf_counter()
+            rule.predict(r)
+            times.append(time.perf_counter() - t0)
+    else:
+        X = rows.to_numpy(dtype=float)
+        for i in range(len(X)):
+            t0 = time.perf_counter()
+            bundle["model"].predict_proba(X[i:i + 1])
+            times.append(time.perf_counter() - t0)
+    return float(np.median(times) * 1000)
+
+
+# ------------------------------------------------------------------ #
+# 指標
+
+def _arm(label: str):
+    side, _, grade = label.partition("_")
+    if side in ("left", "right") and grade.isdigit():
+        return side, _GRADES.index(int(grade))
+    return None
+
+
+def adjacent_correct(y_true, y_pred) -> np.ndarray:
+    out = []
+    for t, p in zip(y_true, y_pred):
+        if t == p:
+            out.append(True)
+            continue
+        at, ap = _arm(t), _arm(p)
+        out.append(bool(at and ap and at[0] == ap[0] and abs(at[1] - ap[1]) <= 1))
+    return np.array(out, dtype=bool)
+
+
+def window_metrics(y_true, y_pred) -> dict:
+    from sklearn.metrics import accuracy_score, f1_score
+    y_true, y_pred = np.asarray(y_true, dtype=object), np.asarray(y_pred, dtype=object)
+    present = [c for c in ALL_LABELS if c in set(y_true)]
+    action = y_true != "none"
+    none = ~action
+    return {
+        "n_windows": int(len(y_true)),
+        "macro_f1": float(f1_score(y_true, y_pred, labels=present, average="macro", zero_division=0)),
+        "accuracy": float(accuracy_score(y_true, y_pred)),
+        "miss_rate": float(np.mean(y_pred[action] != y_true[action])) if action.any() else float("nan"),
+        "false_rate": float(np.mean(y_pred[none] != "none")) if none.any() else float("nan"),
+        "adjacent_acc": float(np.mean(adjacent_correct(y_true, y_pred))),
+    }
+
+
+def simulate_trials(windows: pd.DataFrame, preds: np.ndarray, probs: np.ndarray) -> dict:
+    """在測試者的全部視窗（含過渡、無效）上模擬即時判定。
+
+    windows 需含 source / trial_id / target / phase / valid_window / hold_start_ms，依時間排序；
+    preds / probs 與 windows 對齊（無效視窗為 None / 0）。
+    """
+    hits, lat, n_trials = 0, [], 0
+    false_events, none_ms = 0, 0.0
+    w = windows.assign(pred_=preds, prob_=probs)
+    for (_, tid), g in w.groupby(["source", "trial_id"], sort=False):
+        if tid < 0:
+            continue
+        g = g.sort_values("timestamp_ms")
+        target = g["target"].iloc[0]
+        judge = Judge()
+        if target == "none":
+            g = g[g["phase"] == "none"]
+            if len(g) < 2:
+                continue
+            none_ms += g["timestamp_ms"].iloc[-1] - g["timestamp_ms"].iloc[0]
+            for r in g.itertuples():
+                res = judge.feed(r.pred_ if r.valid_window else None, r.prob_, r.timestamp_ms)
+                if res is not None and res[0] != "none":
+                    false_events += 1
+            continue
+        g = g[g["phase"].isin(["prep", "hold"])]
+        if g.empty:
+            continue
+        n_trials += 1
+        for r in g.itertuples():
+            res = judge.feed(r.pred_ if r.valid_window else None, r.prob_, r.timestamp_ms)
+            if res is not None and res[0] == target:
+                hits += 1
+                if not np.isnan(r.hold_start_ms):
+                    lat.append(res[1] - r.hold_start_ms)
+                break
+    return {
+        "n_trials": n_trials,
+        "trial_hit_rate": hits / n_trials if n_trials else float("nan"),
+        "latency_ms": float(np.median(lat)) if lat else float("nan"),
+        "false_per_min": false_events / (none_ms / 60000) if none_ms > 0 else float("nan"),
+    }
+
+
+# ------------------------------------------------------------------ #
+# 交叉驗證
+
+def evaluate(df_all: pd.DataFrame, methods: list[str], window_ms: int, stride_ms: int) -> dict:
+    """LOSO：回傳 {method: {"y_true","y_pred","per_subject","trial","infer_ms"}}。"""
+    data = labeled(df_all)
+    subjects = sorted(data["subject"].unique())
+    if len(subjects) < 2 and any(m != "rule" for m in methods):
+        raise ValueError(f"留一人交叉驗證至少需要 2 位受試者，目前只有 {subjects}")
+    results = {}
+    for method in methods:
+        y_true, y_pred, per_subj, infer = [], [], {}, []
+        all_preds = pd.Series([None] * len(df_all), index=df_all.index, dtype=object)
+        all_probs = pd.Series(0.0, index=df_all.index)
+        for s in subjects:
+            train = data[data["subject"] != s]
+            test = data[data["subject"] == s]
+            bundle = None if method == "rule" else fit_bundle(method, train, window_ms, stride_ms)
+            p, _ = predict_df(method, bundle, test)
+            y_true.extend(test["label"])
+            y_pred.extend(p)
+            per_subj[s] = window_metrics(test["label"], p)["macro_f1"]
+            # 該測試者全部有效視窗（含過渡）→ 模擬即時判定
+            mask = (df_all["subject"] == s) & (df_all["valid_window"] == 1)
+            pp, pr = predict_df(method, bundle, df_all[mask])
+            all_preds[mask] = pp
+            all_probs[mask] = pr
+            infer.append(inference_ms(method, bundle, test))
+        trial = simulate_trials(df_all, all_preds.to_numpy(), all_probs.to_numpy())
+        results[method] = {"y_true": np.array(y_true, dtype=object),
+                           "y_pred": np.array(y_pred, dtype=object),
+                           "per_subject": per_subj, "trial": trial,
+                           "infer_ms": float(np.nanmedian(infer))}
+        m = window_metrics(results[method]["y_true"], results[method]["y_pred"])
+        print(f"  [{window_ms}ms] {method:5s} macro-F1={m['macro_f1']:.3f} "
+              f"漏判={m['miss_rate']:.3f} 誤判={m['false_rate']:.3f} "
+              f"試次命中={trial['trial_hit_rate']:.3f}")
+    return results
+
+
+# ------------------------------------------------------------------ #
+# 輸出
+
+def _save_confusion(y_true, y_pred, path_csv: Path, title: str):
+    from sklearn.metrics import confusion_matrix
+    labels = [c for c in ALL_LABELS if c in set(y_true) | set(y_pred)]
+    cm = confusion_matrix(y_true, y_pred, labels=labels)
+    pd.DataFrame(cm, index=[f"true_{c}" for c in labels], columns=labels).to_csv(
+        path_csv, encoding="utf-8-sig")
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        norm = cm / np.maximum(cm.sum(axis=1, keepdims=True), 1)
+        fig, ax = plt.subplots(figsize=(8, 7))
+        im = ax.imshow(norm, cmap="Blues", vmin=0, vmax=1)
+        ax.set_xticks(range(len(labels)), labels, rotation=45, ha="right")
+        ax.set_yticks(range(len(labels)), labels)
+        ax.set_xlabel("predicted")
+        ax.set_ylabel("true")
+        ax.set_title(title)
+        for i in range(len(labels)):
+            for j in range(len(labels)):
+                if cm[i, j]:
+                    ax.text(j, i, cm[i, j], ha="center", va="center", fontsize=7,
+                            color="white" if norm[i, j] > 0.5 else "black")
+        fig.colorbar(im, ax=ax, fraction=0.046)
+        fig.tight_layout()
+        fig.savefig(path_csv.with_suffix(".png"), dpi=120)
+        plt.close(fig)
+    except Exception as e:  # 沒有 matplotlib 時只輸出 CSV
+        print(f"  （略過混淆矩陣圖：{e}）")
+
+
+def _importance(df: pd.DataFrame, methods: list[str], window_ms: int, stride_ms: int,
+                out_dir: Path, save_models: bool) -> list[str]:
+    """用全部受試者訓練：特徵重要度、淺層決策樹門檻、（可選）存模型。回傳存檔路徑。"""
+    from sklearn.tree import export_text
+    data = labeled(df)
+    saved = []
+    imp = {}
+    for method in methods:
+        if method == "rule":
+            continue
+        bundle = fit_bundle(method, data, window_ms, stride_ms)
+        if method in ("rf", "xgb"):
+            imp[method] = bundle["model"].feature_importances_
+        if save_models:
+            saved.append(str(save_bundle(
+                config.BASE_DIR / "models" / f"ml_{method}_{window_ms}.joblib", bundle)))
+    if imp:
+        fi = pd.DataFrame(imp, index=WINDOW_FEATURE_NAMES)
+        fi["mean"] = fi.mean(axis=1)
+        fi.sort_values("mean", ascending=False).to_csv(
+            out_dir / f"feature_importance_{window_ms}.csv", encoding="utf-8-sig")
+    tree = fit_bundle("tree", data, window_ms, stride_ms)
+    txt = export_text(tree["model"], feature_names=WINDOW_FEATURE_NAMES,
+                      class_names=tree["classes"], decimals=2)
+    (out_dir / f"tree_rules_{window_ms}.txt").write_text(
+        "# 深度 4 決策樹（全部受試者訓練）學出的門檻；和 classifiers/rule.py 的人工門檻比較\n"
+        f"# 人工門檻：JUMP_RISE={config.JUMP_RISE} JUMP_RANGE={config.JUMP_RANGE} "
+        f"SQUAT_DROP={config.SQUAT_DROP} ARM_RAISED_MIN={config.ARM_RAISED_MIN} "
+        f"ELBOW_STRAIGHT_MIN={config.ELBOW_STRAIGHT_MIN} ARM_STABLE_STD={config.ARM_STABLE_STD} "
+        f"ARM_ANGLE_BOUNDARIES={config.ARM_ANGLE_BOUNDARIES}\n\n" + txt, encoding="utf-8")
+    return saved
+
+
+def _md_table(df: pd.DataFrame) -> str:
+    cols = list(df.columns)
+    lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+    for _, r in df.iterrows():
+        lines.append("| " + " | ".join(
+            f"{v:.3f}" if isinstance(v, float) else str(v) for v in r) + " |")
+    return "\n".join(lines)
+
+
+def write_report(summary: pd.DataFrame, per_class: dict, out_dir: Path, dataset_info: str):
+    lines = ["# 四種方法比較報告", "", dataset_info, "", "## 總表（留一人交叉驗證）", "",
+             _md_table(summary), ""]
+    ml = summary[summary["method"] != "rule"]
+    if not ml.empty:
+        best = ml.sort_values("macro_f1", ascending=False).iloc[0]
+        rule = summary[(summary["method"] == "rule") & (summary["window_ms"] == best["window_ms"])]
+        lines += ["## 成功標準檢查", "",
+                  f"- 最佳 ML：{best['method']}（{int(best['window_ms'])}ms），Macro-F1 = {best['macro_f1']:.3f}"
+                  f" → {'達標' if best['macro_f1'] >= 0.80 else '未達'} 0.80"]
+        if not rule.empty:
+            r = rule.iloc[0]
+            lines += [
+                f"- 漏判率 {best['miss_rate']:.3f} vs 規則法 {r['miss_rate']:.3f} → "
+                f"{'較低' if best['miss_rate'] < r['miss_rate'] else '未較低'}",
+                f"- 誤判率 {best['false_rate']:.3f} vs 規則法 {r['false_rate']:.3f} → "
+                f"{'較低' if best['false_rate'] < r['false_rate'] else '未較低'}",
+                f"- 推論時間 {best['infer_ms']:.2f} ms / 視窗（步距 {config.WINDOW_STRIDE_MS} ms 內即可即時）",
+                f"- 判定延遲（保持開始 → 判定成立，中位數）{best['latency_ms']:.0f} ms → "
+                f"{'符合' if best['latency_ms'] <= 1500 else '不符'} ≤ 1500 ms",
+            ]
+        lines.append("")
+    for w, pc in per_class.items():
+        lines += [f"## 各類別 F1（{w}ms）", "", _md_table(pc.reset_index()), ""]
+    lines += ["其餘輸出：confusion_*.png（混淆矩陣）、per_subject_*.csv（各測試者）、"
+              "feature_importance_*.csv、tree_rules_*.txt（樹模型門檻 vs 人工規則）。", ""]
+    (out_dir / "report.md").write_text("\n".join(lines), encoding="utf-8")
+
+
+def run(data_dir, window_list: list[int], methods: list[str], out_dir: Path,
+        save_models: bool = False, stride_ms: int | None = None) -> pd.DataFrame:
+    from sklearn.metrics import f1_score
+    stride_ms = stride_ms or config.WINDOW_STRIDE_MS
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rows, per_class_all, info = [], {}, []
+    for wms in window_list:
+        print(f"== 視窗 {wms}ms：建立資料集 ==")
+        df = build_dataset(data_dir, wms, stride_ms)
+        lab = labeled(df)
+        counts = lab.groupby(["subject", "label"]).size().unstack(fill_value=0)
+        counts.to_csv(out_dir / f"dataset_counts_{wms}.csv", encoding="utf-8-sig")
+        info.append(f"- {wms}ms 視窗：受試者 {lab['subject'].nunique()} 位，"
+                    f"有標記視窗 {len(lab)}（全部 {len(df)}）")
+        res = evaluate(df, methods, wms, stride_ms)
+        per_class = {}
+        per_subject = {}
+        for method, r in res.items():
+            m = window_metrics(r["y_true"], r["y_pred"])
+            m.update(r["trial"])
+            ps = np.array(list(r["per_subject"].values()))
+            rows.append({"method": method, "window_ms": wms, **m,
+                         "macro_f1_subject_std": float(ps.std()), "infer_ms": r["infer_ms"]})
+            present = [c for c in ALL_LABELS if c in set(r["y_true"])]
+            per_class[method] = f1_score(r["y_true"], r["y_pred"], labels=present,
+                                         average=None, zero_division=0)
+            per_subject[method] = r["per_subject"]
+            _save_confusion(r["y_true"], r["y_pred"], out_dir / f"confusion_{method}_{wms}.csv",
+                            f"{method} ({wms}ms window)")
+        pc = pd.DataFrame(per_class, index=present)
+        pc.to_csv(out_dir / f"per_class_{wms}.csv", encoding="utf-8-sig")
+        per_class_all[wms] = pc
+        pd.DataFrame(per_subject).to_csv(out_dir / f"per_subject_{wms}.csv", encoding="utf-8-sig")
+        saved = _importance(df, methods, wms, stride_ms, out_dir, save_models)
+        for s in saved:
+            print(f"  模型已存：{s}")
+    summary = pd.DataFrame(rows)
+    summary.to_csv(out_dir / "summary.csv", index=False, encoding="utf-8-sig")
+    write_report(summary, per_class_all, out_dir, "\n".join(info))
+    print(f"\n結果已存到：{out_dir}")
+    print(summary[["method", "window_ms", "macro_f1", "miss_rate", "false_rate",
+                   "adjacent_acc", "trial_hit_rate", "latency_ms", "infer_ms"]]
+          .round(3).to_string(index=False))
+    return summary
+
+
+def main():
+    ap = argparse.ArgumentParser(description="規則法 vs LR / RF / XGBoost（留一人交叉驗證）")
+    ap.add_argument("--data", default=str(config.DATA_DIR / "raw"))
+    ap.add_argument("--window-ms", type=int, nargs="+", default=[500, 1000])
+    ap.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
+    ap.add_argument("--out", default=None, help="輸出資料夾（預設 outputs/eval_時間）")
+    ap.add_argument("--save-models", action="store_true",
+                    help="用全部受試者訓練並存到 models/ml_{method}_{window}.joblib")
+    args = ap.parse_args()
+    out = Path(args.out) if args.out else config.OUTPUT_DIR / f"eval_{datetime.now():%Y%m%d_%H%M%S}"
+    run(args.data, args.window_ms, args.methods, out, args.save_models)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,221 @@
+"""錄製資料格式與離線視窗切片（M6）。
+
+資料流程
+--------
+tools/record.py 錄製時只存「逐幀」特徵（data/raw/*_frames.csv），
+離線再用本模組切成任意長度的視窗，因此同一份錄製可以比較 500ms / 1000ms 兩種視窗。
+
+逐幀 CSV 欄位（RAW_COLUMNS）
+---------------------------
+subject, timestamp_ms, trial_id, target, phase, behavior, valid,
+13 個逐幀特徵（FEATURE_NAMES + hip_rise）, hip_y_px, shoulder_width_px
+
+phase：
+    prep  提示出現、正在擺姿勢（不當訓練資料）
+    hold  保持目標姿勢（視窗標記為 target）
+    rest  放下休息（不當訓練資料）
+    none  無動作腳本（視窗標記為 none，behavior 記錄是哪種行為）
+
+試次 CSV（*_trials.csv，TRIAL_COLUMNS）記錄每個試次的起訖時間與是否作廢。
+
+視窗標記規則
+------------
+視窗涵蓋的所有幀（timestamp ∈ [end - window_ms, end]）都屬於「同一個未作廢試次」
+且 phase 都是 hold（或都是 none）→ label = target；否則 label = ""（過渡視窗）。
+過渡視窗仍保留（features 照算），供 train_eval 模擬即時判定（judge）使用。
+"""
+import csv
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import config  # noqa: E402
+from features import FEATURE_NAMES  # noqa: E402
+from window import SlidingWindow, WINDOW_FEATURE_NAMES  # noqa: E402
+
+FRAME_FEATURES = FEATURE_NAMES + ["hip_rise"]
+
+RAW_COLUMNS = [
+    "subject", "timestamp_ms", "trial_id", "target", "phase", "behavior", "valid",
+    *FRAME_FEATURES, "hip_y_px", "shoulder_width_px",
+]
+
+TRIAL_COLUMNS = [
+    "subject", "trial_id", "target", "behavior", "start_ms", "hold_start_ms",
+    "hold_end_ms", "discarded", "hold_frames", "measured_angle_mean",
+]
+
+# 視窗資料集的中繼欄位（特徵欄位接在後面，順序 = WINDOW_FEATURE_NAMES）
+WINDOW_META = ["subject", "source", "timestamp_ms", "trial_id", "target",
+               "phase", "behavior", "label", "valid_window", "hold_start_ms"]
+
+LABELED_PHASES = ("hold", "none")
+
+
+# ------------------------------------------------------------------ #
+# 讀檔
+
+def find_sessions(data_dir) -> list[tuple[Path, Path | None]]:
+    """回傳 [(frames_csv, trials_csv_or_None), ...]，依檔名排序。"""
+    data_dir = Path(data_dir)
+    pairs = []
+    for fp in sorted(data_dir.glob("*_frames.csv")):
+        tp = fp.with_name(fp.name.replace("_frames.csv", "_trials.csv"))
+        pairs.append((fp, tp if tp.is_file() else None))
+    return pairs
+
+
+def load_frames(path) -> pd.DataFrame:
+    df = pd.read_csv(path, encoding="utf-8-sig", dtype={"subject": str})
+    for col in ("target", "phase", "behavior"):
+        df[col] = df[col].fillna("").astype(str)
+    df["trial_id"] = df["trial_id"].fillna(-1).astype(int)
+    return df
+
+
+def load_trials(path) -> pd.DataFrame:
+    df = pd.read_csv(path, encoding="utf-8-sig", dtype={"subject": str})
+    df["behavior"] = df["behavior"].fillna("").astype(str)
+    return df
+
+
+# ------------------------------------------------------------------ #
+# 切視窗
+
+def _frame_feature_dict(row) -> dict | None:
+    if not int(row["valid"]):
+        return None
+    out = {}
+    for f in FRAME_FEATURES:
+        v = row[f]
+        if v is None or (isinstance(v, float) and np.isnan(v)):
+            return None
+        out[f] = float(v)
+    return out
+
+
+def build_windows(frames: pd.DataFrame, window_ms: int, stride_ms: int | None = None,
+                  discarded: set[int] | None = None, source: str = "") -> pd.DataFrame:
+    """把一個 session 的逐幀資料依時間順序餵給 SlidingWindow，回傳視窗 DataFrame。
+
+    每產生一個視窗（有效或無效）就輸出一列；無效視窗 valid_window=0、特徵為 NaN。
+    """
+    discarded = discarded or set()
+    frames = frames.sort_values("timestamp_ms").reset_index(drop=True)
+    win = SlidingWindow(window_ms=window_ms, stride_ms=stride_ms)
+
+    ts_arr = frames["timestamp_ms"].to_numpy()
+    trial_arr = frames["trial_id"].to_numpy()
+    phase_arr = frames["phase"].to_numpy()
+
+    # 每個試次的 hold 起點（供判定延遲計算）
+    hold_start = (frames[frames["phase"].isin(LABELED_PHASES)]
+                  .groupby("trial_id")["timestamp_ms"].min().to_dict())
+
+    rows = []
+    for i, row in enumerate(frames.itertuples(index=False)):
+        r = row._asdict()
+        ts = int(r["timestamp_ms"])
+        result = win.feed(ts, _frame_feature_dict(r))
+        if not win.last_produced:
+            continue
+
+        # 視窗涵蓋的幀：timestamp >= ts - window_ms（與 SlidingWindow._trim 一致）
+        lo = int(np.searchsorted(ts_arr, ts - window_ms, side="left"))
+        trials = set(trial_arr[lo:i + 1].tolist())
+        phases = set(phase_arr[lo:i + 1].tolist())
+        tid = int(r["trial_id"])
+        label = ""
+        if (len(trials) == 1 and tid >= 0 and tid not in discarded
+                and len(phases) == 1 and next(iter(phases)) in LABELED_PHASES):
+            label = r["target"]
+
+        out = {
+            "subject": str(r["subject"]), "source": source, "timestamp_ms": ts,
+            "trial_id": tid, "target": r["target"], "phase": r["phase"],
+            "behavior": r["behavior"], "label": label,
+            "valid_window": int(result is not None),
+            "hold_start_ms": hold_start.get(tid, np.nan),
+        }
+        if result is not None:
+            out.update(result)
+        rows.append(out)
+
+    df = pd.DataFrame(rows, columns=WINDOW_META + WINDOW_FEATURE_NAMES)
+    return df
+
+
+def build_dataset(data_dir, window_ms: int, stride_ms: int | None = None) -> pd.DataFrame:
+    """讀 data_dir 底下所有 session，切成視窗後合併。"""
+    parts = []
+    for fp, tp in find_sessions(data_dir):
+        frames = load_frames(fp)
+        discarded = set()
+        if tp is not None:
+            trials = load_trials(tp)
+            discarded = set(trials.loc[trials["discarded"] == 1, "trial_id"].astype(int))
+        parts.append(build_windows(frames, window_ms, stride_ms, discarded, source=fp.name))
+    if not parts:
+        raise FileNotFoundError(f"{data_dir} 底下找不到 *_frames.csv")
+    return pd.concat(parts, ignore_index=True)
+
+
+def labeled(df: pd.DataFrame) -> pd.DataFrame:
+    """只留有標記且有效的視窗（訓練 / 視窗層級評估用）。"""
+    return df[(df["label"] != "") & (df["valid_window"] == 1)].reset_index(drop=True)
+
+
+# ------------------------------------------------------------------ #
+# 寫檔（record.py 使用）
+
+class RawWriter:
+    """逐幀 CSV 寫入器（串流寫入，錄到一半中斷也保留已錄資料）。"""
+
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
+        self._stream = path.open("w", encoding="utf-8-sig", newline="")
+        self._writer = csv.DictWriter(self._stream, fieldnames=RAW_COLUMNS)
+        self._writer.writeheader()
+
+    def write(self, row: dict) -> None:
+        self._writer.writerow({k: row.get(k, "") for k in RAW_COLUMNS})
+
+    def close(self) -> None:
+        self._stream.close()
+
+
+def write_trials(path: Path, trials: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=TRIAL_COLUMNS)
+        w.writeheader()
+        for t in trials:
+            w.writerow({k: t.get(k, "") for k in TRIAL_COLUMNS})
+
+
+# ------------------------------------------------------------------ #
+# CLI：匯出視窗資料集 CSV
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser(description="把 data/raw 的逐幀錄製切成視窗資料集 CSV")
+    ap.add_argument("--data", default=str(config.DATA_DIR / "raw"))
+    ap.add_argument("--window-ms", type=int, nargs="+", default=[500, 1000])
+    ap.add_argument("--out-dir", default=str(config.DATA_DIR))
+    args = ap.parse_args()
+    for wms in args.window_ms:
+        df = build_dataset(args.data, wms)
+        out = Path(args.out_dir) / f"windows_{wms}.csv"
+        df.to_csv(out, index=False, encoding="utf-8-sig")
+        lab = labeled(df)
+        print(f"[{wms}ms] 視窗 {len(df)}，有標記 {len(lab)} → {out}")
+        print(lab.groupby(["subject", "label"]).size().unstack(fill_value=0).to_string())
+
+
+if __name__ == "__main__":
+    main()
