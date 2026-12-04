@@ -210,6 +210,30 @@ class TestDatasetAndModels(unittest.TestCase):
         s1 = self.df[(self.df["subject"] == "S1") & self.df["trial_id"].isin(bad)]
         self.assertTrue((s1["label"] == "").all())
 
+    def test_transition_windows(self):
+        t = self.df[self.df["transition"] == 1]
+        self.assertGreater(len(t), 0)
+        self.assertTrue(set(t["phase"]) <= {"prep", "rest"})
+        self.assertTrue((t["target"] != "none").all())
+        self.assertTrue((t["label"] == "").all())           # 預設不進訓練
+        prep = t[t["phase"] == "prep"]
+        self.assertTrue((prep["timestamp_ms"] <= prep["hold_start_ms"] - config.TRANSITION_MARGIN_MS).all())
+        # 作廢試次不算過渡
+        trials = dataset.load_trials(self.raw / "S1_x_trials.csv")
+        bad = set(trials.loc[trials["discarded"] == 1, "trial_id"])
+        s1 = t[(t["subject"] == "S1") & t["trial_id"].isin(bad)]
+        self.assertEqual(len(s1), 0)
+        tr = dataset.transitions(self.df)
+        self.assertTrue((tr["label"] == "none").all())
+
+    def test_training_set_variant(self):
+        base = train_eval.training_set(self.df, "rf")
+        tr = train_eval.training_set(self.df, "rf_tr")
+        self.assertEqual(len(tr), len(base) + len(dataset.transitions(self.df)))
+        no_s1 = train_eval.training_set(self.df, "rf_tr", exclude_subject="S1")
+        self.assertNotIn("S1", set(no_s1["subject"]))
+        self.assertEqual(train_eval.base_method("xgb_tr"), "xgb")
+
     def test_window_length_changes_count(self):
         df1000 = dataset.build_dataset(self.raw, 1000)
         n500 = len(dataset.labeled(self.df))
@@ -236,6 +260,18 @@ class TestDatasetAndModels(unittest.TestCase):
         batch, _ = train_eval.predict_df("rf", bundle, lab.iloc[:1])
         self.assertEqual(label, batch[0])
         self.assertEqual(len(clf.explain(row)), 4)
+
+    def test_transition_run(self):
+        out = Path(self.tmp.name) / "eval_tr"
+        summary = train_eval.run(self.raw, [500], ["rule", "rf"], out, transition_none=True)
+        self.assertEqual(set(summary["method"]), {"rule", "rf", "rf_tr"})
+        self.assertTrue(summary["transition_false_rate"].notna().all())
+        rf_tr = summary[summary["method"] == "rf_tr"].iloc[0]
+        rf = summary[summary["method"] == "rf"].iloc[0]
+        # 測試集相同：視窗層級指標可比；過渡視窗誤判不應變多
+        self.assertEqual(rf_tr["n_windows"], rf["n_windows"])
+        self.assertLessEqual(rf_tr["transition_false_rate"], rf["transition_false_rate"])
+        self.assertIn("過渡實驗", (out / "report.md").read_text(encoding="utf-8"))
 
     def test_full_run(self):
         out = Path(self.tmp.name) / "eval"

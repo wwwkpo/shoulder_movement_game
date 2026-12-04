@@ -208,12 +208,16 @@ python tools/spot_check.py
 # 3. 評估：規則法 / LR / RF / XGBoost，留一人交叉驗證，比較 500 與 1000ms 視窗
 python tools/train_eval.py --save-models
 
+# 3b. 過渡實驗：ML 另跑 {method}_tr，把舉手 / 放下途中的視窗當 none 訓練
+python tools/train_eval.py --transition-none
+
 # 4. 遊戲改用 ML 模型（視窗長度自動跟著模型）
 python main.py --mode game --classifier ml --model models/ml_rf_500.joblib
 ```
 
 - 錄製只存逐幀特徵（`data/raw/*_frames.csv`），`tools/dataset.py` 離線切視窗；同一份錄製可比較不同視窗長度。
 - 視窗完全落在「保持」階段才標記為該動作；擺姿勢、放下的過渡視窗不當訓練資料，但會用來模擬即時判定（試次命中率、判定延遲）。
+- 過渡實驗（`--transition-none`）：測試集不變，只多了訓練資料；報告會列出 `_tr` 與原方法的差值。`transition_false_rate`（手還在動卻判成動作的比例）下降是收穫，試次命中率下降、判定延遲變長是代價。保持開始前 `TRANSITION_MARGIN_MS`（300ms）內的視窗不算過渡，避免把已經舉到位的畫面標成 none。
 - 評估輸出在 `outputs/eval_時間/`：`summary.csv`、`report.md`（含成功標準檢查）、混淆矩陣、各類別 F1、各測試者 F1、特徵重要度、決策樹門檻（`tree_rules_*.txt`，和人工規則比較）。
 
 ---

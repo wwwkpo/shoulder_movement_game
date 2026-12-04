@@ -122,3 +122,6 @@ RECORD_NONE_SCRIPT = [
 # --classifier ml 時預設載入的模型檔（由 tools/train_eval.py --save-models 產生）
 ML_MODEL_PATH = BASE_DIR / "models" / "ml_rf_500.joblib"
 ML_RANDOM_STATE = 42                   # 模型隨機種子（讓結果可重現）
+# 過渡視窗（舉手途中 prep、放下 rest）當 none 訓練時，prep 視窗需在保持開始前至少這麼久結束，
+# 避免把「已經舉到位、只是還沒進入保持」的視窗標成 none
+TRANSITION_MARGIN_MS = 300

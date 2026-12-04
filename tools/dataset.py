@@ -23,6 +23,12 @@ phase：
 視窗涵蓋的所有幀（timestamp ∈ [end - window_ms, end]）都屬於「同一個未作廢試次」
 且 phase 都是 hold（或都是 none）→ label = target；否則 label = ""（過渡視窗）。
 過渡視窗仍保留（features 照算），供 train_eval 模擬即時判定（judge）使用。
+
+transition 欄（過渡實驗用）
+--------------------------
+視窗完全落在同一個未作廢「動作」試次的 prep 或 rest 內 → transition = 1。
+prep 視窗另需在保持開始前 TRANSITION_MARGIN_MS 以上結束（排除已舉到位的尾段）。
+train_eval --transition-none 會把這些視窗當 none 加進訓練，教模型「手還在動不算」。
 """
 import csv
 import sys
@@ -51,7 +57,7 @@ TRIAL_COLUMNS = [
 
 # 視窗資料集的中繼欄位（特徵欄位接在後面，順序 = WINDOW_FEATURE_NAMES）
 WINDOW_META = ["subject", "source", "timestamp_ms", "trial_id", "target",
-               "phase", "behavior", "label", "valid_window", "hold_start_ms"]
+               "phase", "behavior", "label", "valid_window", "hold_start_ms", "transition"]
 
 LABELED_PHASES = ("hold", "none")
 
@@ -99,12 +105,14 @@ def _frame_feature_dict(row) -> dict | None:
 
 
 def build_windows(frames: pd.DataFrame, window_ms: int, stride_ms: int | None = None,
-                  discarded: set[int] | None = None, source: str = "") -> pd.DataFrame:
+                  discarded: set[int] | None = None, source: str = "",
+                  margin_ms: int | None = None) -> pd.DataFrame:
     """把一個 session 的逐幀資料依時間順序餵給 SlidingWindow，回傳視窗 DataFrame。
 
     每產生一個視窗（有效或無效）就輸出一列；無效視窗 valid_window=0、特徵為 NaN。
     """
     discarded = discarded or set()
+    margin_ms = config.TRANSITION_MARGIN_MS if margin_ms is None else margin_ms
     frames = frames.sort_values("timestamp_ms").reset_index(drop=True)
     win = SlidingWindow(window_ms=window_ms, stride_ms=stride_ms)
 
@@ -130,9 +138,14 @@ def build_windows(frames: pd.DataFrame, window_ms: int, stride_ms: int | None = 
         phases = set(phase_arr[lo:i + 1].tolist())
         tid = int(r["trial_id"])
         label = ""
-        if (len(trials) == 1 and tid >= 0 and tid not in discarded
-                and len(phases) == 1 and next(iter(phases)) in LABELED_PHASES):
+        transition = 0
+        same_trial = len(trials) == 1 and tid >= 0 and tid not in discarded
+        phase = next(iter(phases)) if len(phases) == 1 else None
+        if same_trial and phase in LABELED_PHASES:
             label = r["target"]
+        elif same_trial and r["target"] != "none" and tid in hold_start:
+            if phase == "rest" or (phase == "prep" and ts <= hold_start[tid] - margin_ms):
+                transition = 1
 
         out = {
             "subject": str(r["subject"]), "source": source, "timestamp_ms": ts,
@@ -140,6 +153,7 @@ def build_windows(frames: pd.DataFrame, window_ms: int, stride_ms: int | None = 
             "behavior": r["behavior"], "label": label,
             "valid_window": int(result is not None),
             "hold_start_ms": hold_start.get(tid, np.nan),
+            "transition": transition,
         }
         if result is not None:
             out.update(result)
@@ -167,6 +181,13 @@ def build_dataset(data_dir, window_ms: int, stride_ms: int | None = None) -> pd.
 def labeled(df: pd.DataFrame) -> pd.DataFrame:
     """只留有標記且有效的視窗（訓練 / 視窗層級評估用）。"""
     return df[(df["label"] != "") & (df["valid_window"] == 1)].reset_index(drop=True)
+
+
+def transitions(df: pd.DataFrame) -> pd.DataFrame:
+    """過渡視窗（有效），label 改成 none（過渡實驗的額外訓練資料 / 評估用）。"""
+    t = df[(df["transition"] == 1) & (df["valid_window"] == 1)].copy()
+    t["label"] = "none"
+    return t.reset_index(drop=True)
 
 
 # ------------------------------------------------------------------ #

@@ -4,6 +4,7 @@
     python tools/train_eval.py                                   # 讀 data/raw，比較 500 與 1000ms 視窗
     python tools/train_eval.py --window-ms 500 --methods rule rf
     python tools/train_eval.py --save-models                     # 另外用全部受試者訓練並存模型到 models/
+    python tools/train_eval.py --transition-none                 # 過渡實驗：ML 另跑一組「過渡視窗當 none」
 
 驗證：留一人交叉驗證（LOSO），每位受試者輪流當測試者（規則法不需訓練，同樣逐人評估）。
 
@@ -26,6 +27,10 @@
     trial_hit_rate   動作試次在 prep+hold 期間判定成立為目標類別的比例
     latency_ms       判定成立時間 − 保持開始時間（中位數；> 0 表示到位後多久判定）
     false_per_min    無動作腳本期間每分鐘誤觸發（判定成立為非 none）的次數
+過渡實驗（--transition-none）：
+    每個 ML 方法另跑一組 {method}_tr：訓練時把舉手途中 / 放下途中的過渡視窗當 none 加入
+    （tools/dataset.py 的 transition 欄）。測試集不變，指標可直接和原方法比較。
+    transition_false_rate  過渡視窗被判成動作的比例（所有方法都算；越低越不會「手還在動就判定」）
 """
 import argparse
 import sys
@@ -43,11 +48,26 @@ from classifiers.ml import save_bundle  # noqa: E402
 from classifiers.rule import RuleClassifier  # noqa: E402
 from game import GAME_LABELS  # noqa: E402
 from judge import Judge  # noqa: E402
-from tools.dataset import build_dataset, labeled  # noqa: E402
+from tools.dataset import build_dataset, labeled, transitions  # noqa: E402
 from window import WINDOW_FEATURE_NAMES  # noqa: E402
 
 ALL_LABELS = GAME_LABELS + ["none"]
 METHODS = ["rule", "lr", "rf", "xgb"]
+TR_SUFFIX = "_tr"   # 過渡實驗變體：rf_tr = RF + 過渡視窗當 none 訓練
+
+
+def base_method(method: str) -> str:
+    return method[:-len(TR_SUFFIX)] if method.endswith(TR_SUFFIX) else method
+
+
+def training_set(df_all: pd.DataFrame, method: str, exclude_subject=None) -> pd.DataFrame:
+    """訓練資料：有標記視窗；_tr 變體另外加入過渡視窗（label=none）。"""
+    data = labeled(df_all)
+    if method.endswith(TR_SUFFIX):
+        data = pd.concat([data, transitions(df_all)], ignore_index=True)
+    if exclude_subject is not None:
+        data = data[data["subject"] != exclude_subject]
+    return data
 _GRADES = [45, 90, 135, 180]
 
 
@@ -90,13 +110,13 @@ def fit_bundle(method: str, train: pd.DataFrame, window_ms: int, stride_ms: int)
     classes = [c for c in ALL_LABELS if c in set(train["label"])]
     y = train["label"].map({c: i for i, c in enumerate(classes)}).to_numpy()
     X = train[WINDOW_FEATURE_NAMES].to_numpy(dtype=float)
-    model = make_model(method)
-    if method == "xgb":
+    model = make_model(base_method(method))
+    if base_method(method) == "xgb":
         from sklearn.utils.class_weight import compute_sample_weight
         model.fit(X, y, sample_weight=compute_sample_weight("balanced", y))
     else:
         model.fit(X, y)
-    if method == "rf":
+    if base_method(method) == "rf":
         model.set_params(n_jobs=1)   # 即時推論一次只送一個視窗，多執行緒反而變慢
     return {"method": method, "model": model, "classes": classes,
             "feature_names": list(WINDOW_FEATURE_NAMES),
@@ -227,16 +247,18 @@ def simulate_trials(windows: pd.DataFrame, preds: np.ndarray, probs: np.ndarray)
 def evaluate(df_all: pd.DataFrame, methods: list[str], window_ms: int, stride_ms: int) -> dict:
     """LOSO：回傳 {method: {"y_true","y_pred","per_subject","trial","infer_ms"}}。"""
     data = labeled(df_all)
+    trans = transitions(df_all)
     subjects = sorted(data["subject"].unique())
     if len(subjects) < 2 and any(m != "rule" for m in methods):
         raise ValueError(f"留一人交叉驗證至少需要 2 位受試者，目前只有 {subjects}")
     results = {}
     for method in methods:
         y_true, y_pred, per_subj, infer = [], [], {}, []
+        tr_wrong, tr_total = 0, 0
         all_preds = pd.Series([None] * len(df_all), index=df_all.index, dtype=object)
         all_probs = pd.Series(0.0, index=df_all.index)
         for s in subjects:
-            train = data[data["subject"] != s]
+            train = training_set(df_all, method, exclude_subject=s)
             test = data[data["subject"] == s]
             bundle = None if method == "rule" else fit_bundle(method, train, window_ms, stride_ms)
             p, _ = predict_df(method, bundle, test)
@@ -249,15 +271,22 @@ def evaluate(df_all: pd.DataFrame, methods: list[str], window_ms: int, stride_ms
             all_preds[mask] = pp
             all_probs[mask] = pr
             infer.append(inference_ms(method, bundle, test))
+            # 過渡視窗（手還在動）被判成動作的比例
+            ts_ = trans[trans["subject"] == s]
+            tp, _ = predict_df(method, bundle, ts_)
+            tr_wrong += int(np.sum(tp != "none"))
+            tr_total += len(ts_)
         trial = simulate_trials(df_all, all_preds.to_numpy(), all_probs.to_numpy())
+        trial["transition_false_rate"] = tr_wrong / tr_total if tr_total else float("nan")
         results[method] = {"y_true": np.array(y_true, dtype=object),
                            "y_pred": np.array(y_pred, dtype=object),
                            "per_subject": per_subj, "trial": trial,
                            "infer_ms": float(np.nanmedian(infer))}
         m = window_metrics(results[method]["y_true"], results[method]["y_pred"])
-        print(f"  [{window_ms}ms] {method:5s} macro-F1={m['macro_f1']:.3f} "
+        print(f"  [{window_ms}ms] {method:6s} macro-F1={m['macro_f1']:.3f} "
               f"漏判={m['miss_rate']:.3f} 誤判={m['false_rate']:.3f} "
-              f"試次命中={trial['trial_hit_rate']:.3f}")
+              f"試次命中={trial['trial_hit_rate']:.3f} "
+              f"過渡誤判={trial['transition_false_rate']:.3f}")
     return results
 
 
@@ -305,8 +334,8 @@ def _importance(df: pd.DataFrame, methods: list[str], window_ms: int, stride_ms:
     for method in methods:
         if method == "rule":
             continue
-        bundle = fit_bundle(method, data, window_ms, stride_ms)
-        if method in ("rf", "xgb"):
+        bundle = fit_bundle(method, training_set(df, method), window_ms, stride_ms)
+        if base_method(method) in ("rf", "xgb"):
             imp[method] = bundle["model"].feature_importances_
         if save_models:
             saved.append(str(save_bundle(
@@ -359,6 +388,24 @@ def write_report(summary: pd.DataFrame, per_class: dict, out_dir: Path, dataset_
                 f"{'符合' if best['latency_ms'] <= 1500 else '不符'} ≤ 1500 ms",
             ]
         lines.append("")
+    tr = summary[summary["method"].str.endswith(TR_SUFFIX)]
+    if not tr.empty:
+        cols = ["macro_f1", "miss_rate", "false_rate", "trial_hit_rate", "latency_ms",
+                "false_per_min", "transition_false_rate"]
+        comp = []
+        for _, v in tr.iterrows():
+            b = summary[(summary["method"] == base_method(v["method"])) &
+                        (summary["window_ms"] == v["window_ms"])]
+            if b.empty:
+                continue
+            b = b.iloc[0]
+            comp.append({"method": v["method"], "window_ms": int(v["window_ms"]),
+                         **{f"Δ{c}": float(v[c] - b[c]) for c in cols}})
+        if comp:
+            lines += ["## 過渡實驗：過渡視窗當 none 訓練（_tr − 原方法）", "",
+                      "Δtransition_false_rate、Δfalse_per_min 為負代表「手還在動」較不會被判成動作；"
+                      "Δtrial_hit_rate 為負、Δlatency_ms 為正代表代價是較難判定 / 判得較慢。", "",
+                      _md_table(pd.DataFrame(comp)), ""]
     for w, pc in per_class.items():
         lines += [f"## 各類別 F1（{w}ms）", "", _md_table(pc.reset_index()), ""]
     lines += ["其餘輸出：confusion_*.png（混淆矩陣）、per_subject_*.csv（各測試者）、"
@@ -367,9 +414,12 @@ def write_report(summary: pd.DataFrame, per_class: dict, out_dir: Path, dataset_
 
 
 def run(data_dir, window_list: list[int], methods: list[str], out_dir: Path,
-        save_models: bool = False, stride_ms: int | None = None) -> pd.DataFrame:
+        save_models: bool = False, stride_ms: int | None = None,
+        transition_none: bool = False) -> pd.DataFrame:
     from sklearn.metrics import f1_score
     stride_ms = stride_ms or config.WINDOW_STRIDE_MS
+    if transition_none:
+        methods = list(methods) + [m + TR_SUFFIX for m in methods if m != "rule"]
     out_dir.mkdir(parents=True, exist_ok=True)
     rows, per_class_all, info = [], {}, []
     for wms in window_list:
@@ -379,7 +429,7 @@ def run(data_dir, window_list: list[int], methods: list[str], out_dir: Path,
         counts = lab.groupby(["subject", "label"]).size().unstack(fill_value=0)
         counts.to_csv(out_dir / f"dataset_counts_{wms}.csv", encoding="utf-8-sig")
         info.append(f"- {wms}ms 視窗：受試者 {lab['subject'].nunique()} 位，"
-                    f"有標記視窗 {len(lab)}（全部 {len(df)}）")
+                    f"有標記視窗 {len(lab)}、過渡視窗 {len(transitions(df))}（全部 {len(df)}）")
         res = evaluate(df, methods, wms, stride_ms)
         per_class = {}
         per_subject = {}
@@ -407,7 +457,8 @@ def run(data_dir, window_list: list[int], methods: list[str], out_dir: Path,
     write_report(summary, per_class_all, out_dir, "\n".join(info))
     print(f"\n結果已存到：{out_dir}")
     print(summary[["method", "window_ms", "macro_f1", "miss_rate", "false_rate",
-                   "adjacent_acc", "trial_hit_rate", "latency_ms", "infer_ms"]]
+                   "adjacent_acc", "trial_hit_rate", "latency_ms", "false_per_min",
+                   "transition_false_rate", "infer_ms"]]
           .round(3).to_string(index=False))
     return summary
 
@@ -420,9 +471,12 @@ def main():
     ap.add_argument("--out", default=None, help="輸出資料夾（預設 outputs/eval_時間）")
     ap.add_argument("--save-models", action="store_true",
                     help="用全部受試者訓練並存到 models/ml_{method}_{window}.joblib")
+    ap.add_argument("--transition-none", action="store_true",
+                    help="過渡實驗：每個 ML 方法另跑 {method}_tr（舉手 / 放下途中的視窗當 none 訓練）")
     args = ap.parse_args()
     out = Path(args.out) if args.out else config.OUTPUT_DIR / f"eval_{datetime.now():%Y%m%d_%H%M%S}"
-    run(args.data, args.window_ms, args.methods, out, args.save_models)
+    run(args.data, args.window_ms, args.methods, out, args.save_models,
+        transition_none=args.transition_none)
 
 
 if __name__ == "__main__":
