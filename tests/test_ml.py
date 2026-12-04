@@ -301,6 +301,28 @@ class TestMetrics(unittest.TestCase):
         self.assertAlmostEqual(m["miss_rate"], 0.5)
         self.assertAlmostEqual(m["false_rate"], 0.25)
 
+    def test_sample_weights_balanced(self):
+        import pandas as pd
+        from sklearn.utils.class_weight import compute_sample_weight
+        df = pd.DataFrame({"label": ["a"] * 6 + ["b"] * 2 + ["none"] * 4,
+                           "transition": [0] * 12})
+        np.testing.assert_allclose(train_eval.sample_weights(df),
+                                   compute_sample_weight("balanced", df["label"]))
+
+    def test_sample_weights_none_share(self):
+        import pandas as pd
+        # none：2 筆腳本 + 8 筆過渡（過渡是腳本的 4 倍）
+        df = pd.DataFrame({"label": ["a"] * 5 + ["none"] * 10,
+                           "transition": [0] * 5 + [0] * 2 + [1] * 8})
+        w = train_eval.sample_weights(df, share=0.5)
+        a, sc, tr = w[:5], w[5:7], w[7:]
+        self.assertAlmostEqual(a.sum(), sc.sum() + tr.sum())    # 類別總權重相同
+        self.assertAlmostEqual(sc.sum(), tr.sum())              # none 內部各半
+        self.assertAlmostEqual(w.mean(), 1.0)
+        self.assertGreater(sc[0], tr[0])                        # 腳本單筆權重較高
+        w3 = train_eval.sample_weights(df, share=0.25)
+        self.assertAlmostEqual(w3[7:].sum() / (w3[5:].sum()), 0.25)
+
     def test_factory(self):
         self.assertIsInstance(make_classifier("rule"), RuleClassifier)
         with self.assertRaises(FileNotFoundError):

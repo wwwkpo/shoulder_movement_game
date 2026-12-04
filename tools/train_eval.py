@@ -80,12 +80,11 @@ def make_model(method: str):
         from sklearn.linear_model import LogisticRegression
         from sklearn.pipeline import make_pipeline
         from sklearn.preprocessing import StandardScaler
-        return make_pipeline(StandardScaler(),
-                             LogisticRegression(max_iter=3000, class_weight="balanced"))
+        return make_pipeline(StandardScaler(), LogisticRegression(max_iter=3000))
     if method == "rf":
         from sklearn.ensemble import RandomForestClassifier
         return RandomForestClassifier(n_estimators=300, min_samples_leaf=2,
-                                      class_weight="balanced", n_jobs=-1, random_state=rs)
+                                      n_jobs=-1, random_state=rs)
     if method == "xgb":
         from xgboost import XGBClassifier
         return XGBClassifier(n_estimators=300, max_depth=4, learning_rate=0.1,
@@ -96,26 +95,51 @@ def make_model(method: str):
                              eval_metric="mlogloss", n_jobs=4, random_state=rs)
     if method == "tree":
         from sklearn.tree import DecisionTreeClassifier
-        return DecisionTreeClassifier(max_depth=4, min_samples_leaf=5,
-                                      class_weight="balanced", random_state=rs)
+        return DecisionTreeClassifier(max_depth=4, min_samples_leaf=5, random_state=rs)
     raise ValueError(method)
+
+
+def sample_weights(train: pd.DataFrame, share: float | None = None) -> np.ndarray:
+    """每筆訓練資料的權重。
+
+    1. 類別平衡：每個類別的總權重相同（等同 sklearn class_weight="balanced"）。
+    2. none 類別內部：過渡視窗（transition=1）合計佔 none 總權重的 share，
+       無動作腳本視窗佔 1 - share。沒有過渡視窗或沒有腳本視窗時，另一方拿全部。
+    權重平均值為 1。
+    """
+    share = config.TRANSITION_NONE_SHARE if share is None else share
+    labels = train["label"].to_numpy()
+    n, k = len(labels), len(set(labels))
+    w = np.zeros(n)
+    for c in set(labels):
+        m = labels == c
+        w[m] = n / (k * m.sum())
+    if "transition" in train.columns:
+        is_tr = train["transition"].to_numpy() == 1
+        none = labels == "none"
+        tr, sc = none & is_tr, none & ~is_tr
+        if tr.any() and sc.any():
+            total = w[none].sum()
+            w[tr] = total * share / tr.sum()
+            w[sc] = total * (1 - share) / sc.sum()
+    return w
 
 
 def fit_bundle(method: str, train: pd.DataFrame, window_ms: int, stride_ms: int) -> dict:
     """訓練一個模型，回傳 MLClassifier 可載入的模型包。
 
     類別用整數編碼（XGBoost 要求 0..k-1 連續），只含訓練資料中出現的類別。
-    類別權重：LR / RF / tree 用 class_weight="balanced"；XGBoost 用 sample_weight。
+    所有模型都用 sample_weights()（類別平衡 + none 內部過渡 / 腳本比例）。
     """
     classes = [c for c in ALL_LABELS if c in set(train["label"])]
     y = train["label"].map({c: i for i, c in enumerate(classes)}).to_numpy()
     X = train[WINDOW_FEATURE_NAMES].to_numpy(dtype=float)
+    w = sample_weights(train)
     model = make_model(base_method(method))
-    if base_method(method) == "xgb":
-        from sklearn.utils.class_weight import compute_sample_weight
-        model.fit(X, y, sample_weight=compute_sample_weight("balanced", y))
+    if base_method(method) == "lr":
+        model.fit(X, y, logisticregression__sample_weight=w)   # Pipeline 要指定步驟名
     else:
-        model.fit(X, y)
+        model.fit(X, y, sample_weight=w)
     if base_method(method) == "rf":
         model.set_params(n_jobs=1)   # 即時推論一次只送一個視窗，多執行緒反而變慢
     return {"method": method, "model": model, "classes": classes,
@@ -404,7 +428,9 @@ def write_report(summary: pd.DataFrame, per_class: dict, out_dir: Path, dataset_
         if comp:
             lines += ["## 過渡實驗：過渡視窗當 none 訓練（_tr − 原方法）", "",
                       "Δtransition_false_rate、Δfalse_per_min 為負代表「手還在動」較不會被判成動作；"
-                      "Δtrial_hit_rate 為負、Δlatency_ms 為正代表代價是較難判定 / 判得較慢。", "",
+                      "Δtrial_hit_rate 為負、Δlatency_ms 為正代表代價是較難判定 / 判得較慢。",
+                      f"none 類別內過渡視窗合計佔 {config.TRANSITION_NONE_SHARE:.0%} 權重"
+                      "（config.TRANSITION_NONE_SHARE），其餘給無動作腳本。", "",
                       _md_table(pd.DataFrame(comp)), ""]
     for w, pc in per_class.items():
         lines += [f"## 各類別 F1（{w}ms）", "", _md_table(pc.reset_index()), ""]
