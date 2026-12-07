@@ -8,6 +8,8 @@
   1. 各側舉類別「目標角度 vs 保持期間實測平均肩角」（平均、標準差、最大偏差）
   2. 實測角度落在別的等級區間的試次（可能標錯或沒舉到位，優先檢查）
   3. 保持期間有關節出畫面的試次（取景問題，資料不可信）
+     只看會影響判定的點：手臂動作 / 無動作看肩、手肘；蹲下、跳躍只看肩膀
+     （CSV 的 out_of_frame 也記手腕、膝、腳踝，它們是選用點，出畫面不影響）
   4. 隨機抽 ratio 比例的試次清單（含影片中的時間點），寫到 data/spot_check.csv
 
 影片時間點用 frames.csv 的 video_frame ÷ 影片檔的 FPS 計算，和播放器顯示的時間一致。
@@ -42,7 +44,11 @@ def session_frame_info(frames_path: Path) -> pd.DataFrame:
     hold = f[f["phase"].isin(["hold", "none"])]
     out = pd.DataFrame({"trial_id": sorted(hold["trial_id"].unique())})
     if "out_of_frame" in f.columns:
-        oof = hold.groupby("trial_id")["out_of_frame"].apply(lambda s: (s != "").mean())
+        def bad(row):
+            pts = ("shoulder",) if row["target"] in ("squat", "jump") else ("shoulder", "elbow")
+            return any(p and any(k in p for k in pts) for p in row["out_of_frame"].split(","))
+        hold = hold.assign(_bad=hold.apply(bad, axis=1))
+        oof = hold.groupby("trial_id")["_bad"].mean()
         out["out_of_frame_ratio"] = out["trial_id"].map(oof).round(2)
     else:
         out["out_of_frame_ratio"] = float("nan")
@@ -101,7 +107,7 @@ def main():
         print("\n（舊錄製檔沒有出畫面紀錄，無法檢查取景；影片時間點也無法對應）")
     else:
         bad = trials[trials["out_of_frame_ratio"] > 0.2]
-        print(f"\n== 保持期間 > 20% 的幀有關節出畫面：{len(bad)} 筆（取景問題，資料不可信）==")
+        print(f"\n== 保持期間 > 20% 的幀有肩 / 手肘出畫面：{len(bad)} 筆（取景問題，資料不可信）==")
         if len(bad):
             print(bad[["session", "trial_id", "target", "out_of_frame_ratio", "video_time_s"]]
                   .to_string(index=False))

@@ -272,9 +272,10 @@ def test_wrist_hidden_skips_elbow_check():
     wf = {**wf, "L_elbow_angle_mean": float("nan")}
     assert classify(wf) == "left_180"
     assert "wrist hidden" in "\n".join(RuleClassifier().explain(wf))
-    # 肘角有值且彎曲時仍要拒絕
-    wf_bent = {**wf, "L_elbow_angle_mean": 90.0}
-    assert classify(wf_bent) != "left_180"
+    # 肘角有值且彎曲時仍要拒絕（180° 等級不檢查手肘，改用 135° 驗證）
+    wf135 = build_window_features(l_arm=135.0)
+    assert classify({**wf135, "L_elbow_angle_mean": float("nan")}) == "left_135"
+    assert classify({**wf135, "L_elbow_angle_mean": 90.0}) != "left_135"
     print("ok  手腕看不到 → 跳過手肘打直檢查")
 
 
@@ -298,6 +299,16 @@ def test_squat_shoulder_fallback():
     RuleClassifier().explain(wf_noarm)
     print("ok  髖部看不到 → 用 shoulder_rise 判斷蹲下（手肘也看不到時亦然）")
 
+def test_elbow_check_skipped_at_180():
+    """肩角達 180° 等級時不檢查手肘（手腕被放錯位置）；135° 以下仍檢查。"""
+    wf = build_window_features(l_arm=180.0)
+    assert classify({**wf, "L_elbow_angle_mean": 90.0}) == "left_180"
+    assert any("skip" in s for s in RuleClassifier().explain({**wf, "L_elbow_angle_mean": 90.0}))
+    wf135 = build_window_features(l_arm=135.0)
+    assert classify(wf135) == "left_135"
+    assert classify({**wf135, "L_elbow_angle_mean": 90.0}) == "none"
+    print("ok  180° 等級跳過手肘檢查；135° 仍檢查")
+
 
 # ------------------------------------------------------------------ #
 
@@ -315,4 +326,5 @@ if __name__ == "__main__":
     test_both_arms_truly_raised_none()
     test_wrist_hidden_skips_elbow_check()
     test_squat_shoulder_fallback()
+    test_elbow_check_skipped_at_180()
     print("全部通過")

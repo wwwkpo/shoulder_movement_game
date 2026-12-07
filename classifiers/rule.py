@@ -7,6 +7,8 @@ predict() 介面符合 classifiers/base.py，機率固定回傳 1.0。
 
 手腕是選用關鍵點：視窗內手腕都看不到時肘角為 NaN，此時不檢查「手肘打直」，
 只用肩角判斷（肩角只靠肩→肘，手腕出畫面不影響）。
+肩角已達 180° 等級（>= ELBOW_CHECK_MAX_ANGLE）時也不檢查：手舉到頭頂時手腕常貼近
+或超出畫面上緣，MediaPipe 會把手腕放錯位置（S1 補錄：手臂打直但肘角只量到 58–155°）。
 explain() 回傳各條件的實際值與是否通過，方便實測時顯示在畫面上調門檻。
 """
 import math
@@ -27,9 +29,10 @@ def _squat(wf: dict) -> tuple[bool, str]:
                 f"{'✓' if ok else '✗'}")
 
 
-def _elbow_ok(elb_mean: float) -> bool:
-    """肘角夠直；NaN（手腕看不到）視為通過。"""
-    return math.isnan(elb_mean) or elb_mean >= config.ELBOW_STRAIGHT_MIN
+def _elbow_ok(elb_mean: float, ang_mean: float = 0.0) -> bool:
+    """肘角夠直；NaN（手腕看不到）或肩角已達 180° 等級時視為通過。"""
+    return (math.isnan(elb_mean) or ang_mean >= config.ELBOW_CHECK_MAX_ANGLE
+            or elb_mean >= config.ELBOW_STRAIGHT_MIN)
 
 
 def _angle_grade(angle: float) -> int:
@@ -92,10 +95,14 @@ class RuleClassifier(Classifier):
             elb_mean = wf.get(f"{prefix}_elbow_angle_mean", 0.0)
             ang_std = wf.get(f"{prefix}_shoulder_angle_std", 999.0)
             c1 = ang_mean >= config.ARM_RAISED_MIN
-            c2 = _elbow_ok(elb_mean)
+            c2 = _elbow_ok(elb_mean, ang_mean)
             c3 = ang_std <= config.ARM_STABLE_STD
-            elb_txt = ("elb=n/a(wrist hidden) ✓" if math.isnan(elb_mean) else
-                       f"elb={elb_mean:.1f}>={config.ELBOW_STRAIGHT_MIN} {'✓' if c2 else '✗'}")
+            if math.isnan(elb_mean):
+                elb_txt = "elb=n/a(wrist hidden) ✓"
+            elif ang_mean >= config.ELBOW_CHECK_MAX_ANGLE:
+                elb_txt = f"elb={elb_mean:.1f}(skip, sh>={config.ELBOW_CHECK_MAX_ANGLE}) ✓"
+            else:
+                elb_txt = f"elb={elb_mean:.1f}>={config.ELBOW_STRAIGHT_MIN} {'✓' if c2 else '✗'}"
             lines.append(
                 f"{prefix}_sh_ang_mean={ang_mean:.1f}>={config.ARM_RAISED_MIN} {'✓' if c1 else '✗'} "
                 f"{elb_txt} "
@@ -126,7 +133,7 @@ class RuleClassifier(Classifier):
             elb_mean = wf.get(f"{prefix}_elbow_angle_mean", 0.0)
             ang_std = wf.get(f"{prefix}_shoulder_angle_std", 999.0)
             return (ang_mean >= threshold
-                    and _elbow_ok(elb_mean)
+                    and _elbow_ok(elb_mean, ang_mean)
                     and ang_std <= config.ARM_STABLE_STD)
 
         l_up = arm_raised("L")

@@ -61,6 +61,8 @@ ELBOW_STRAIGHT_MIN = 140     # 肘角 >= 此值才算手臂打直
 ARM_STABLE_STD = 12          # 肩角 std <= 此值才算維持住（不是在移動中）
 # 角度分界（45/90/135/180 四級）
 ARM_ANGLE_BOUNDARIES = (67.5, 112.5, 145.0)
+# 肩角 >= 此值（180° 等級）時不檢查手肘打直：手舉到頭頂時手腕常被放錯位置，肘角不可信
+ELBOW_CHECK_MAX_ANGLE = ARM_ANGLE_BOUNDARIES[2]
 
 # ---------- classify 模式監控（M2） ----------
 # 當前肩寬與校正基準相差超過此比例 → 提示「請回到原位」且不輸出預測

@@ -160,6 +160,7 @@ stretch_game/
 2. `squat`：`hip_rise_mean < SQUAT_DROP`；髖部整窗看不到（`hip_rise_mean` 為 NaN）時改用 `shoulder_rise_mean < SQUAT_SHOULDER_DROP`。髖部看得到時只看髖部，避免彎腰（肩膀下降、髖部不動）誤判
 3. 手臂（左右各自判斷）：
    - 舉起條件：`shoulder_angle_mean >= ARM_RAISED_MIN = 25` 且 `elbow_angle_mean >= ELBOW_STRAIGHT_MIN = 140` 且 `shoulder_angle_std <= ARM_STABLE_STD = 12`（維持住才算）
+     - 肘角 NaN（手腕看不到）或肩角 `>= ELBOW_CHECK_MAX_ANGLE`（= 145°，180° 等級）時不檢查手肘：手舉到頭頂時手腕貼近 / 超出上緣，MediaPipe 會放錯位置。S1 補錄時 180° 手臂打直，肘角卻只量到 58–155°，改後左 / 右 180° 視窗 recall 0.74 / 0.57 → 0.93 / 1.00，無動作誤判 5 → 7（/221）
    - 兩手同時舉起 → `none`（遊戲規定一次一隻手）
    - 角度分級：取最接近者，分界 `67.5 / 112.5 / 157.5`
 4. 其他 → `none`
