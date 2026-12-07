@@ -156,7 +156,13 @@ stretch_game/
 
 **classifiers/rule.py**（門檻全部放 config，以下是初始值，實測後再調）
 判斷優先順序：jump → squat → 手臂 → none
-1. `jump`：`hip_rise_max > JUMP_RISE = 0.25` 且 `hip_rise_max - hip_rise_min > JUMP_RANGE = 0.35`
+1. `jump`：`shoulder_rise_max > JUMP_SHOULDER_RISE = 0.15` 且 `shoulder_rise_max - shoulder_rise_min > JUMP_SHOULDER_RANGE = 0.10`（肩膀上升且有起落）；
+   沒有肩膀基準時退回 `hip_rise_max > JUMP_RISE = 0.25` 且 `hip_rise` 起伏 `> JUMP_RANGE = 0.35`。
+   改看肩膀的原因（S1）：小跳時髖部只起伏約 0.2–0.25 肩寬，原本的起伏門檻 0.35 永遠達不到（跳躍視窗 recall 0）；
+   髖部基準也較會漂移（右 90° 時 hip_rise 中位數就有 0.15）。跳躍視窗肩膀最高點中位數 0.2、起伏 0.16，
+   其他標記動作肩膀最高點 p99 只有 0.11。改後跳躍視窗 recall 0 → 0.77，整體 macro-F1 0.80 → 0.885，無動作誤判率不變；
+   跳躍試次（連續 3 窗判定）命中 10/10、平均延遲 867ms。
+   註：train_eval.simulate_trials 原本沒跳過作廢 / 排除的試次，已修正（視窗帶 trial_discarded 欄）
 2. `squat`：`hip_rise_mean < SQUAT_DROP`；髖部整窗看不到（`hip_rise_mean` 為 NaN）時改用 `shoulder_rise_mean < SQUAT_SHOULDER_DROP`。髖部看得到時只看髖部，避免彎腰（肩膀下降、髖部不動）誤判
 3. 手臂（左右各自判斷）：
    - 舉起條件：`shoulder_angle_mean >= ARM_RAISED_MIN = 25` 且 `elbow_angle_mean >= ELBOW_STRAIGHT_MIN = 140` 且 `shoulder_angle_std <= ARM_STABLE_STD = 12`（維持住才算）

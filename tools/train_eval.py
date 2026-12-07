@@ -238,6 +238,8 @@ def simulate_trials(windows: pd.DataFrame, preds: np.ndarray, probs: np.ndarray)
     for (_, tid), g in w.groupby(["source", "trial_id"], sort=False):
         if tid < 0:
             continue
+        if "trial_discarded" in g.columns and g["trial_discarded"].iloc[0]:
+            continue    # 錄製時作廢或事後排除（*_excluded.csv）的試次不計
         g = g.sort_values("timestamp_ms")
         target = g["target"].iloc[0]
         judge = Judge()

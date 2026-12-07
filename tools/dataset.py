@@ -67,7 +67,8 @@ EXCLUDED_COLUMNS = ["trial_id", "target", "reason"]
 
 # 視窗資料集的中繼欄位（特徵欄位接在後面，順序 = WINDOW_FEATURE_NAMES）
 WINDOW_META = ["subject", "source", "timestamp_ms", "trial_id", "target",
-               "phase", "behavior", "label", "valid_window", "hold_start_ms", "transition"]
+               "phase", "behavior", "label", "valid_window", "hold_start_ms", "transition",
+               "trial_discarded"]
 
 LABELED_PHASES = ("hold", "none")
 
@@ -205,6 +206,7 @@ def build_windows(frames: pd.DataFrame, window_ms: int, stride_ms: int | None = 
             "valid_window": int(result is not None),
             "hold_start_ms": hold_start.get(tid, np.nan),
             "transition": transition,
+            "trial_discarded": int(tid in discarded),
         }
         if result is not None:
             out.update(result)

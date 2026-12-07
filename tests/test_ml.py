@@ -15,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
 
 import config  # noqa: E402
 from calibration import CalibrationResult  # noqa: E402
@@ -329,6 +330,24 @@ class TestMetrics(unittest.TestCase):
             make_classifier("ml", "/nonexistent/model.joblib")
         with self.assertRaises(ValueError):
             make_classifier("cnn")
+
+
+class TestSimulateDiscarded(unittest.TestCase):
+
+    def test_discarded_trials_skipped(self):
+        from tools.train_eval import simulate_trials
+        rows = []
+        for tid, disc in ((0, 0), (1, 1)):
+            for k in range(6):
+                rows.append({"source": "s", "trial_id": tid, "target": "left_90", "phase": "hold",
+                             "valid_window": 1, "hold_start_ms": tid * 10000,
+                             "timestamp_ms": tid * 10000 + k * 200, "trial_discarded": disc})
+        w = pd.DataFrame(rows)
+        preds = np.array(["left_90"] * 6 + ["none"] * 6, dtype=object)
+        s = simulate_trials(w, preds, np.ones(12))
+        self.assertEqual(s["trial_hit_rate"], 1.0)        # 作廢的試次 1 不計
+        s = simulate_trials(w.drop(columns="trial_discarded"), preds, np.ones(12))
+        self.assertEqual(s["trial_hit_rate"], 0.5)        # 舊資料沒有這欄 → 照舊全算
 
 
 if __name__ == "__main__":

@@ -17,6 +17,34 @@ import config
 from classifiers.base import Classifier
 
 
+def _jump(wf: dict) -> tuple[bool, list[str]]:
+    """跳躍判斷與說明。
+
+    以肩膀上升（shoulder_rise）判斷：跳起時肩膀和髖部一起上升，但肩膀的訊號更乾淨
+    （S1：跳躍視窗肩膀最高點中位數 0.2、起伏 0.16 肩寬；其他動作 p95 起伏 ≤ 0.08，
+    只有無動作 0.22，最高點則都 ≤ 0.11）。髖部基準較易漂移（右 90° 時 hip_rise 中位數就有 0.15），
+    且 S1 小跳只有 0.25 肩寬左右，原本的髖部起伏門檻 0.35 幾乎永遠達不到。
+    沒有肩膀基準（舊資料）時退回髖部規則。
+    """
+    sh_max = wf.get("shoulder_rise_max", float("nan"))
+    if not math.isnan(sh_max):
+        sh_range = sh_max - wf.get("shoulder_rise_min", sh_max)
+        j1 = sh_max > config.JUMP_SHOULDER_RISE
+        j2 = sh_range > config.JUMP_SHOULDER_RANGE
+        return j1 and j2, [
+            f"shoulder_rise_max={sh_max:.3f} > {config.JUMP_SHOULDER_RISE} {'✓' if j1 else '✗'}",
+            f"shoulder_rise_range={sh_range:.3f} > {config.JUMP_SHOULDER_RANGE} {'✓' if j2 else '✗'}",
+        ]
+    rise_max = wf.get("hip_rise_max", 0.0)
+    rise_range = rise_max - wf.get("hip_rise_min", 0.0)
+    j1 = rise_max > config.JUMP_RISE
+    j2 = rise_range > config.JUMP_RANGE
+    return j1 and j2, [
+        f"(no shoulder) hip_rise_max={rise_max:.3f} > {config.JUMP_RISE} {'✓' if j1 else '✗'}",
+        f"hip_rise_range={rise_range:.3f} > {config.JUMP_RANGE} {'✓' if j2 else '✗'}",
+    ]
+
+
 def _squat(wf: dict) -> tuple[bool, str]:
     """蹲下判斷與說明。髖部整窗都看不到（hip_rise_mean 為 NaN）時改看肩膀下降。"""
     hip = wf.get("hip_rise_mean", 0.0)
@@ -74,17 +102,7 @@ class RuleClassifier(Classifier):
         lines = []
 
         # --- jump ---
-        rise_max = wf.get("hip_rise_max", 0.0)
-        rise_min = wf.get("hip_rise_min", 0.0)
-        rise_range = rise_max - rise_min
-        j1 = rise_max > config.JUMP_RISE
-        j2 = rise_range > config.JUMP_RANGE
-        lines.append(
-            f"hip_rise_max={rise_max:.3f} > {config.JUMP_RISE} {'✓' if j1 else '✗'}"
-        )
-        lines.append(
-            f"hip_rise_range={rise_range:.3f} > {config.JUMP_RANGE} {'✓' if j2 else '✗'}"
-        )
+        lines.extend(_jump(wf)[1])
 
         # --- squat ---
         lines.append(_squat(wf)[1])
@@ -118,9 +136,7 @@ class RuleClassifier(Classifier):
         """內部分類邏輯，回傳 label 字串。"""
 
         # 1. 跳躍
-        rise_max = wf.get("hip_rise_max", 0.0)
-        rise_min = wf.get("hip_rise_min", 0.0)
-        if rise_max > config.JUMP_RISE and (rise_max - rise_min) > config.JUMP_RANGE:
+        if _jump(wf)[0]:
             return "jump"
 
         # 2. 蹲下

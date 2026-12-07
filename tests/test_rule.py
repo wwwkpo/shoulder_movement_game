@@ -309,6 +309,19 @@ def test_elbow_check_skipped_at_180():
     assert classify({**wf135, "L_elbow_angle_mean": 90.0}) == "none"
     print("ok  180° 等級跳過手肘檢查；135° 仍檢查")
 
+def test_jump_shoulder():
+    """有肩膀基準時以 shoulder_rise 判斷跳躍（S1 小跳：肩膀起伏約 0.2 肩寬）。"""
+    base = build_window_features()
+    wf = {**base, "shoulder_rise_max": 0.25, "shoulder_rise_min": 0.02,
+          "hip_rise_max": 0.2, "hip_rise_min": 0.0}          # 髖部規則不會觸發
+    assert classify(wf) == "jump"
+    assert any("shoulder_rise_max" in s for s in RuleClassifier().explain(wf))
+    # 站著晃動 / 聳肩：起伏不夠 → 不算
+    assert classify({**wf, "shoulder_rise_min": 0.2}) == "none"
+    # 肩膀沒上升到門檻（例如從蹲姿站起來：min 很低但 max 不高）→ 不算
+    assert classify({**wf, "shoulder_rise_max": 0.05, "shoulder_rise_min": -1.5}) == "none"
+    print("ok  肩膀上升 + 起落 → jump")
+
 
 # ------------------------------------------------------------------ #
 
@@ -327,4 +340,5 @@ if __name__ == "__main__":
     test_wrist_hidden_skips_elbow_check()
     test_squat_shoulder_fallback()
     test_elbow_check_skipped_at_180()
+    test_jump_shoulder()
     print("全部通過")

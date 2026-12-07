@@ -51,6 +51,9 @@ MIN_VALID_RATIO = 0.7        # 視窗內有效幀比例低於此值 → 該視�
 # 跳躍
 JUMP_RISE = 0.25             # hip_rise_max 超過此值才算跳起來
 JUMP_RANGE = 0.35            # hip_rise_max - hip_rise_min 超過此值才算跳起落下
+# 以上兩個是沒有肩膀基準時的後備；平常用肩膀上升判斷跳躍（classifiers/rule.py _jump）
+JUMP_SHOULDER_RISE = 0.15    # shoulder_rise_max 超過此值（肩膀比站立高 0.15 肩寬）
+JUMP_SHOULDER_RANGE = 0.10   # shoulder_rise_max - min 超過此值（視窗內有起落）
 # 蹲下
 SQUAT_DROP = -0.3            # hip_rise_mean 低於此值（髖部比站立低 0.3 個肩寬）
 SQUAT_SHOULDER_DROP = -0.3   # 髖部整窗看不到時：shoulder_rise_mean 低於此值也算蹲下
