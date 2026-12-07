@@ -10,8 +10,9 @@
 流程：取景檢查 → 校正（自然站立 3 秒）→ 倒數 → 每個試次：準備(prep) → 保持(hold) → 休息(rest)
       → 動作錄完後依腳本錄 6 段無動作（每段 10 秒）。
 提示出現時畫目標角度參考線；保持期間的幀自動標記為目標類別。
-取景檢查：自然站立，腳踝要入鏡、肩膀上方要留 180° 舉手的空間，連續合格 1.5 秒才開始校正
-（畫面上的青色線是預估的舉手最高點與腳踝位置）。錄製中關節出畫面會顯示紅字提醒。
+取景檢查：自然站立，肩膀上方要留 180° 舉手時手肘的空間、髖部下方留蹲下的空間，
+連續合格 1.5 秒才開始校正（畫面上的青色線是預估的手肘最高點與蹲下時髖部位置）。
+錄製中肩 / 手肘超出畫面太多會顯示紅字提醒（蹲下、跳躍只看肩膀：手肘出畫面不影響判定）。
 
 按鍵：
     x        作廢目前試次並重錄（做錯、沒入鏡時按；休息時按也算目前這次）
@@ -290,7 +291,7 @@ def run(args):
                 if landmarks is not None:
                     features, raw, missing = compute_frame_features(landmarks, frame.shape[1::-1])
                     ui.draw_skeleton(frame, landmarks, config.VISIBILITY_THRESHOLD)
-                    pose_status = "Step back (shoulders-elbows-hips)" if missing else "OK"
+                    pose_status = "Step back (shoulders not visible)" if missing else "OK"
 
                 display = cv2.flip(frame, 1) if mirrored else frame
                 if features is not None:
@@ -358,11 +359,12 @@ def run(args):
                         can_update_baseline = (win_result is not None and
                                                baseline_update_ok(rule.predict(win_result)[0], win_result))
                     if can_update_baseline and feat_ext is not None:
-                        calib.update_base_hip(raw["hip_y_px"], dt)
+                        calib.update_base_hip(raw["hip_y_px"], dt, raw["shoulder_y_px"])
 
                     info = schedule.update(ts, feat_ext)
                     # CSV 記錄所有出畫面的點（含選用點、不含容許量，供分析）；
-                    # 紅字只在必要點超出容許量（該幀無效）時出現
+                    # 紅字只在肩 / 手肘超出容許量時出現；蹲下、跳躍只看肩膀
+                    # （手臂垂著時手肘掉出下緣不影響判定）
                     oof = (out_of_frame(landmarks, w, h, include_optional=True)
                            if landmarks is not None else [])
                     oof_bad = (out_of_frame(landmarks, w, h, tolerant=True)
@@ -379,6 +381,8 @@ def run(args):
                     if info["phase"] != "done":
                         writer.write(row)
                     _draw(display, info, landmarks, mirrored, pose_status, fps)
+                    if info["target"] in ("squat", "jump"):
+                        oof_bad = [p for p in oof_bad if "shoulder" in p]
                     if oof_bad and info["phase"] in ("hold", "none"):
                         ui.put_text_pil(display, f"出畫面：{'、'.join(oof_bad[:3])}（往後退；這次可按 x 重錄）",
                                         (w // 2, 110), ui.RED, 30, center=True)

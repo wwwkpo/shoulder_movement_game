@@ -10,11 +10,17 @@
         所以畫面有沒有鏡像翻轉都不影響特徵。
 
 必要 / 選用關鍵點：
-- 必要（REQUIRED_POINTS）：肩、手肘、髖。任一看不到或「出畫面太多」→ 該幀無效。
-  肩角只用肩→肘的上臂方向，蹲下 / 跳躍看髖部高度，所以這 6 點就足以判斷 11 類。
-- 選用（OPTIONAL_POINTS）：手腕、膝蓋、腳踝。看不到或出畫面時該幀仍有效，
-  只把相關特徵設為 NaN（手腕 → 肘角、手腕位置；膝 / 腳踝 → 膝角、髖到腳踝高度）。
+- 必要（REQUIRED_POINTS）：左右肩。任一看不到或「出畫面太多」→ 該幀無效
+  （肩寬是正規化單位、肩膀高度是蹲下的後備判斷，少了就什麼都算不了）。
+- 選用（OPTIONAL_POINTS）：手肘、手腕、髖、膝蓋、腳踝。看不到或出畫面時該幀仍有效，
+  只把相關特徵設為 NaN（手肘 → 同側肩角、肘角；手腕 → 肘角、手腕位置；
+  膝 / 腳踝 → 膝角、髖到腳踝高度）。
+  手肘看不到通常是蹲下時垂著的手掉出畫面下緣：手臂特徵 NaN，蹲下仍可用肩膀高度判斷。
   這樣人站約 2 公尺、舉 180° 時手腕出畫面上緣、腳踝出下緣都不影響判定。
+- 髖部看不到（例如站太近、蹲下時髖部掉出畫面下緣）：
+  肩角的軀幹方向改用影像垂直線（正面站立時軀幹接近垂直），
+  膝角、髖到腳踝高度、軀幹側傾、raw 的 hip_y_px 為 NaN；
+  蹲下改看 raw 的 shoulder_y_px（校正後成為 shoulder_rise，見 calibration.py）。
 
 出畫面容許量（OUT_OF_FRAME_TOLERANCE，單位肩寬）：
   關鍵點略出畫面時 MediaPipe 外插的位置通常還準（例如 180° 時手肘稍微超過上緣，
@@ -33,11 +39,11 @@ from pose import (
 
 REQUIRED_POINTS = {
     "L_shoulder": L_SHOULDER, "R_shoulder": R_SHOULDER,
-    "L_elbow": L_ELBOW, "R_elbow": R_ELBOW,
-    "L_hip": L_HIP, "R_hip": R_HIP,
 }
 OPTIONAL_POINTS = {
+    "L_elbow": L_ELBOW, "R_elbow": R_ELBOW,
     "L_wrist": L_WRIST, "R_wrist": R_WRIST,
+    "L_hip": L_HIP, "R_hip": R_HIP,
     "L_knee": L_KNEE, "R_knee": R_KNEE,
     "L_ankle": L_ANKLE, "R_ankle": R_ANKLE,
 }
@@ -100,7 +106,8 @@ def compute_frame_features(landmarks, frame_size=None):
     輸出：(features, raw, missing)
       features: dict，鍵為 FEATURE_NAMES；必要關鍵點不足時為 None；
                 選用關鍵點看不到時對應特徵為 NaN
-      raw:      之後校正/判定會用到的原始量（髖部像素高度、肩寬像素）
+      raw:      之後校正/判定會用到的原始量（髖部 / 肩膀像素高度、肩寬像素；
+                髖部看不到時 hip_y_px 為 NaN）
       missing:  看不到的「必要」關鍵點清單
     """
     missing = check_visibility(landmarks, frame_size=frame_size)
@@ -114,8 +121,10 @@ def compute_frame_features(landmarks, frame_size=None):
     if shoulder_w < config.MIN_SHOULDER_WIDTH_PX:
         return None, None, ["shoulder_width_too_small"]
 
-    hip_c = (p[L_HIP] + p[R_HIP]) / 2
+    has_hips = not ({"L_hip", "R_hip"} & opt_missing)
     shoulder_c = (p[L_SHOULDER] + p[R_SHOULDER]) / 2
+    # 髖部看不到時，以肩膀中心當原點（只影響相對位置的基準，手腕特徵是相對肩膀，不受影響）
+    hip_c = (p[L_HIP] + p[R_HIP]) / 2 if has_hips else shoulder_c
     ankle_c = (p[L_ANKLE] + p[R_ANKLE]) / 2
 
     # 受試者「左邊」在影像中的 x 方向（+1 或 -1）
@@ -137,15 +146,23 @@ def compute_frame_features(landmarks, frame_size=None):
         return NAN if a is None else a
 
     f = {}
-    # 肩角 = 上臂（肩→肘）與軀幹（肩→髖）的夾角；只用必要關鍵點
-    f["L_shoulder_angle"] = angle(L_ELBOW, L_SHOULDER, L_HIP)
-    f["R_shoulder_angle"] = angle(R_ELBOW, R_SHOULDER, R_HIP)
-    if f["L_shoulder_angle"] is None or f["R_shoulder_angle"] is None:
-        return None, None, ["degenerate_angle"]
-    f["L_elbow_angle"] = opt_angle(L_SHOULDER, L_ELBOW, L_WRIST, ["L_wrist"])
-    f["R_elbow_angle"] = opt_angle(R_SHOULDER, R_ELBOW, R_WRIST, ["R_wrist"])
-    f["L_knee_angle"] = opt_angle(L_HIP, L_KNEE, L_ANKLE, ["L_knee", "L_ankle"])
-    f["R_knee_angle"] = opt_angle(R_HIP, R_KNEE, R_ANKLE, ["R_knee", "R_ankle"])
+    # 肩角 = 上臂（肩→肘）與軀幹（肩→髖）的夾角；髖部看不到時軀幹方向用影像垂直往下；
+    # 手肘看不到 → NaN
+    def shoulder_angle(el, sh, hip, el_name):
+        if el_name in opt_missing:
+            return NAN
+        if has_hips:
+            a = angle(el, sh, hip)
+        else:
+            a = calculate_angle(p[el], p[sh], p[sh] + np.array([0.0, shoulder_w]))
+        return NAN if a is None else a
+
+    f["L_shoulder_angle"] = shoulder_angle(L_ELBOW, L_SHOULDER, L_HIP, "L_elbow")
+    f["R_shoulder_angle"] = shoulder_angle(R_ELBOW, R_SHOULDER, R_HIP, "R_elbow")
+    f["L_elbow_angle"] = opt_angle(L_SHOULDER, L_ELBOW, L_WRIST, ["L_elbow", "L_wrist"])
+    f["R_elbow_angle"] = opt_angle(R_SHOULDER, R_ELBOW, R_WRIST, ["R_elbow", "R_wrist"])
+    f["L_knee_angle"] = opt_angle(L_HIP, L_KNEE, L_ANKLE, ["L_hip", "L_knee", "L_ankle"])
+    f["R_knee_angle"] = opt_angle(R_HIP, R_KNEE, R_ANKLE, ["R_hip", "R_knee", "R_ankle"])
 
     # 手腕相對同側肩膀；左手往外 = 正規化 x 的 +，右手往外 = 正規化 x 的 -
     l_rel = norm(p[L_WRIST]) - norm(p[L_SHOULDER])
@@ -159,14 +176,18 @@ def compute_frame_features(landmarks, frame_size=None):
     else:
         f["R_wrist_dx"], f["R_wrist_dy"] = float(-r_rel[0]), float(r_rel[1])
 
-    f["hip_ankle_height"] = (NAN if {"L_ankle", "R_ankle"} & opt_missing
+    f["hip_ankle_height"] = (NAN if not has_hips or {"L_ankle", "R_ankle"} & opt_missing
                              else float((ankle_c[1] - hip_c[1]) / shoulder_w))
 
-    torso = norm(shoulder_c)  # 髖部中心 -> 肩膀中心（髖部中心是原點）
-    f["torso_tilt"] = float(math.degrees(math.atan2(torso[0], torso[1])))
+    if has_hips:
+        torso = norm(shoulder_c)  # 髖部中心 -> 肩膀中心（髖部中心是原點）
+        f["torso_tilt"] = float(math.degrees(math.atan2(torso[0], torso[1])))
+    else:
+        f["torso_tilt"] = NAN
 
     raw = {
-        "hip_y_px": float(hip_c[1]),        # 跳躍/蹲下要跟「站立校正基準」比
+        "hip_y_px": float(hip_c[1]) if has_hips else NAN,   # 跳躍/蹲下要跟「站立校正基準」比
         "shoulder_width_px": shoulder_w,
+        "shoulder_y_px": float(shoulder_c[1]),               # 髖部看不到時改看肩膀下降
     }
     return f, raw, []

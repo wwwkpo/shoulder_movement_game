@@ -1,6 +1,8 @@
 """取景檢查：確認受試者站的位置讓所有動作都拍得到。
 
-只要求「必要關鍵點」（肩、手肘、髖，見 features.REQUIRED_POINTS）在所有動作中都入鏡；
+要求肩、手肘、髖在所有動作中都入鏡（WATCH_POINTS）。逐幀判定只把肩膀當必要點
+（features.REQUIRED_POINTS），手肘 / 髖出畫面時改用後備特徵（手臂特徵 NaN、蹲下看肩膀），
+但那是補救；正常錄製 / 遊戲時仍應讓這些點入鏡，資料才完整。
 手腕、膝蓋、腳踝是選用的，出畫面只會讓相關特徵變 NaN，不影響判定。
 所以不用拍到全身，人站約 2 公尺、畫面拍到「頭頂上方到大腿」即可。
 
@@ -9,8 +11,8 @@ check_framing()：站立姿勢下預估各動作需要的空間（錄製 / 遊�
   1. 上方：肩膀上方留「上臂長 × FRAMING_HEADROOM_RATIO」→ 180° 側舉時手肘不出上緣
   2. 下方：髖部下方留「肩寬 × FRAMING_SQUAT_DROP_SW」→ 蹲下時髖部不出下緣
   3. 左右：肩膀左右各留一個上臂長 → 90° 側舉時手肘不出左右邊
-out_of_frame()：逐幀列出超出畫面的關鍵點；錄製中只在必要關鍵點超出容許量
-                （= 該幀無效，見 features.OUT_OF_FRAME_TOLERANCE）時提醒按 x 重錄
+out_of_frame()：逐幀列出超出畫面的關鍵點；錄製中只在肩 / 手肘超出容許量
+                （= 手臂特徵不可信，見 features.OUT_OF_FRAME_TOLERANCE）時提醒按 x 重錄
 
 landmarks 為 pose.py 的像素座標 (33, 4)，未翻轉；鏡像不影響結果。
 """
@@ -19,8 +21,14 @@ from dataclasses import dataclass, field
 import numpy as np
 
 import config
-from features import OPTIONAL_POINTS, REQUIRED_POINTS, out_of_frame_tolerance_px
+from features import OPTIONAL_POINTS, out_of_frame_tolerance_px
 from pose import L_ELBOW, L_HIP, L_SHOULDER, R_ELBOW, R_HIP, R_SHOULDER
+
+# 錄製中出畫面要提醒的點：肩、手肘（手臂動作靠這 4 點；蹲下時髖部出畫面有後備判斷）
+WATCH_POINTS = {
+    "L_shoulder": L_SHOULDER, "R_shoulder": R_SHOULDER,
+    "L_elbow": L_ELBOW, "R_elbow": R_ELBOW,
+}
 
 
 @dataclass
@@ -64,11 +72,11 @@ def check_framing(lm: np.ndarray, width: int, height: int) -> FramingResult:
 
 def out_of_frame(lm: np.ndarray, width: int, height: int,
                  include_optional: bool = False, tolerant: bool = False) -> list[str]:
-    """回傳超出畫面範圍的關鍵點名稱；預設只看必要關鍵點。
+    """回傳超出畫面範圍的關鍵點名稱；預設只看 WATCH_POINTS（肩、手肘）。
 
     tolerant=True：超出邊緣在容許量（OUT_OF_FRAME_TOLERANCE × 肩寬）以內不算。
     """
-    points = {**REQUIRED_POINTS, **(OPTIONAL_POINTS if include_optional else {})}
+    points = {**WATCH_POINTS, **(OPTIONAL_POINTS if include_optional else {})}
     tol = out_of_frame_tolerance_px(lm) if tolerant else 0.0
     out = []
     for name, idx in points.items():

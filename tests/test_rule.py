@@ -278,6 +278,27 @@ def test_wrist_hidden_skips_elbow_check():
     print("ok  手腕看不到 → 跳過手肘打直檢查")
 
 
+def test_squat_shoulder_fallback():
+    """髖部整窗看不到（hip_rise NaN）時用肩膀下降判斷蹲下；髖部看得到時仍以髖部為準。"""
+    base = build_window_features()
+    nan = float("nan")
+    wf = {**base, "hip_rise_mean": nan, "hip_rise_max": nan, "hip_rise_min": nan,
+          "shoulder_rise_mean": -0.8}
+    assert classify(wf) == "squat"
+    assert any("shoulder_rise" in line for line in RuleClassifier().explain(wf))
+    assert classify({**wf, "shoulder_rise_mean": -0.1}) == "none"     # 只是站太近
+    assert classify({**wf, "shoulder_rise_mean": nan}) == "none"
+    # 髖部看得到且沒蹲：肩膀下降（例如彎腰）不算蹲下
+    assert classify({**base, "hip_rise_mean": 0.0, "shoulder_rise_mean": -0.8}) == "none"
+    # 手肘也看不到（肩角 NaN）時一樣判蹲下，不會因為手臂特徵 NaN 出錯
+    wf_noarm = {**wf, **{f"{s}_shoulder_angle_{st}": nan for s in "LR"
+                         for st in ("mean", "std", "max", "min", "delta")}}
+    assert classify(wf_noarm) == "squat"
+    assert classify({**wf_noarm, "shoulder_rise_mean": 0.0}) == "none"
+    RuleClassifier().explain(wf_noarm)
+    print("ok  髖部看不到 → 用 shoulder_rise 判斷蹲下（手肘也看不到時亦然）")
+
+
 # ------------------------------------------------------------------ #
 
 if __name__ == "__main__":
@@ -293,4 +314,5 @@ if __name__ == "__main__":
     test_body_tilt_left_180()
     test_both_arms_truly_raised_none()
     test_wrist_hidden_skips_elbow_check()
+    test_squat_shoulder_fallback()
     print("全部通過")

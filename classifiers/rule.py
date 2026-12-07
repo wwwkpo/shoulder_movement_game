@@ -15,6 +15,18 @@ import config
 from classifiers.base import Classifier
 
 
+def _squat(wf: dict) -> tuple[bool, str]:
+    """蹲下判斷與說明。髖部整窗都看不到（hip_rise_mean 為 NaN）時改看肩膀下降。"""
+    hip = wf.get("hip_rise_mean", 0.0)
+    if not math.isnan(hip):
+        ok = hip < config.SQUAT_DROP
+        return ok, f"hip_rise_mean={hip:.3f} < {config.SQUAT_DROP} {'✓' if ok else '✗'}"
+    sh = wf.get("shoulder_rise_mean", float("nan"))
+    ok = (not math.isnan(sh)) and sh < config.SQUAT_SHOULDER_DROP
+    return ok, (f"hip n/a → shoulder_rise_mean={sh:.3f} < {config.SQUAT_SHOULDER_DROP} "
+                f"{'✓' if ok else '✗'}")
+
+
 def _elbow_ok(elb_mean: float) -> bool:
     """肘角夠直；NaN（手腕看不到）視為通過。"""
     return math.isnan(elb_mean) or elb_mean >= config.ELBOW_STRAIGHT_MIN
@@ -72,11 +84,7 @@ class RuleClassifier(Classifier):
         )
 
         # --- squat ---
-        rise_mean = wf.get("hip_rise_mean", 0.0)
-        sq = rise_mean < config.SQUAT_DROP
-        lines.append(
-            f"hip_rise_mean={rise_mean:.3f} < {config.SQUAT_DROP} {'✓' if sq else '✗'}"
-        )
+        lines.append(_squat(wf)[1])
 
         # --- arms ---
         for side, prefix in [("L", "L"), ("R", "R")]:
@@ -109,8 +117,7 @@ class RuleClassifier(Classifier):
             return "jump"
 
         # 2. 蹲下
-        rise_mean = wf.get("hip_rise_mean", 0.0)
-        if rise_mean < config.SQUAT_DROP:
+        if _squat(wf)[0]:
             return "squat"
 
         # 3. 手臂

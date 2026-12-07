@@ -15,7 +15,7 @@
    - 舊檔（6d2e6ce 之前）沒有：影片從校正就開始錄、結束畫面（done）也照錄，
      CSV 第 i 列 = 影片第 offset + i 幀。offset 用髖部像素高度自動對齊
      （比對舊 CSV 的 hip_y_px 與重跑結果），並檢查結尾段也對得上。
-3. hip_rise 基準：用重算後 intro 階段（校正後倒數、自然站立）的有效幀中位數，
+3. hip_rise / shoulder_rise 基準：用重算後 intro 階段（校正後倒數、自然站立）的有效幀中位數，
    之後照錄製時同樣的規則做 EMA 更新（baseline_update_ok）。
 4. 試次 CSV 的 hold_frames / measured_angle_mean 依新特徵重算；作廢標記照舊。
 
@@ -117,10 +117,13 @@ def hip_y_series(landmarks: list) -> np.ndarray:
 def initial_calibration(feats: list, raws: list, phases: np.ndarray, ts: np.ndarray):
     """intro（站立倒數）有效幀的中位數當基準；intro 沒有有效幀就用前 3 秒。"""
     from calibration import CalibrationResult
-    pick = [i for i, p in enumerate(phases) if p == "intro" and raws[i] is not None]
+    def usable(i):   # 校正要看得到髖部（與 Calibrator 相同）
+        return raws[i] is not None and not np.isnan(raws[i]["hip_y_px"])
+
+    pick = [i for i, p in enumerate(phases) if p == "intro" and usable(i)]
     if not pick:
         t_end = ts[0] + config.CALIBRATION_SEC * 1000
-        pick = [i for i in range(len(ts)) if ts[i] <= t_end and raws[i] is not None]
+        pick = [i for i in range(len(ts)) if ts[i] <= t_end and usable(i)]
     if not pick:
         raise ValueError("開頭找不到有效的站立幀，無法建立 hip_rise 基準")
     hip_ankle = np.array([feats[i]["hip_ankle_height"] for i in pick])
@@ -129,6 +132,7 @@ def initial_calibration(feats: list, raws: list, phases: np.ndarray, ts: np.ndar
         base_shoulder_width_px=float(np.median([raws[i]["shoulder_width_px"] for i in pick])),
         base_hip_ankle_height=(float("nan") if np.all(np.isnan(hip_ankle))
                                else float(np.nanmedian(hip_ankle))),
+        base_shoulder_y_px=float(np.median([raws[i]["shoulder_y_px"] for i in pick])),
     )
 
 
@@ -163,7 +167,8 @@ def recompute_rows(frames: pd.DataFrame, row_landmarks: list, frame_size) -> lis
             can_update = (win_result is not None and
                           baseline_update_ok(rule.predict(win_result)[0], win_result))
         if can_update and feat_ext is not None and i > 0:
-            calib.update_base_hip(raw["hip_y_px"], (ts[i] - ts[i - 1]) / 1000)
+            calib.update_base_hip(raw["hip_y_px"], (ts[i] - ts[i - 1]) / 1000,
+                                  raw["shoulder_y_px"])
         oof = out_of_frame(lm, *frame_size, include_optional=True) if lm is not None else []
         row = {"subject": r.subject, "timestamp_ms": int(ts[i]), "trial_id": r.trial_id,
                "target": r.target, "phase": r.phase, "behavior": r.behavior,

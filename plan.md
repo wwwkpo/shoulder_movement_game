@@ -125,13 +125,15 @@ stretch_game/
 - **座標**：`pose.py` 已把 MediaPipe 的正規化 x/y 乘回像素。16:9 畫面直接用正規化座標算夾角會失真。
 - **正規化**：原點＝髖部中心、單位＝肩寬（像素）、y 往上為正、x 往**受試者本人左邊**為正（用左右肩相對位置決定方向，因此鏡像與否不影響特徵）。
 - **偵測一律對未翻轉的原始影格做**；顯示時才鏡像。繪圖順序：骨架畫在原始影格 → 翻轉 → 文字最後畫。
-- **visibility**：必要關鍵點（肩、肘、髖 6 點）任一 < `VISIBILITY_THRESHOLD`，或超出畫面邊緣超過 `OUT_OF_FRAME_TOLERANCE`（0.5 肩寬）時該幀無效
+- **visibility**：必要關鍵點（左右肩）任一 < `VISIBILITY_THRESHOLD`，或超出畫面邊緣超過 `OUT_OF_FRAME_TOLERANCE`（0.5 肩寬）時該幀無效
   （略出畫面時 MediaPipe 外插的位置通常還準，例如 180° 時手肘稍微超過上緣，肩角仍對；選用點同一個容許量），畫面提示 “Step back (shoulders-elbows-hips)”。
   選用關鍵點（腕、膝、踝）看不到或出畫面時該幀仍有效，相關特徵為 NaN（手腕 → 肘角、手腕位置；膝 / 踝 → 膝角、`hip_ankle_height`）。
   視窗統計略過 NaN；整窗都缺 → NaN。規則法遇到肘角 NaN 時只看肩角（不檢查手肘打直）；LR 先補中位數並加缺值指示欄，RF / XGBoost 直接處理 NaN。
 - 逐幀特徵 `FEATURE_NAMES`（12 個）：
   `L/R_shoulder_angle`、`L/R_elbow_angle`、`L/R_knee_angle`、`L/R_wrist_dx`、`L/R_wrist_dy`（手腕相對同側肩膀，dx 往身體外側為正）、`hip_ankle_height`、`torso_tilt`
-- `raw`：`hip_y_px`、`shoulder_width_px`（給校正與跳躍/蹲下判斷用）
+- `raw`：`hip_y_px`、`shoulder_width_px`、`shoulder_y_px`（給校正與跳躍/蹲下判斷用）
+- **手肘看不到**（蹲下時垂著的手掉出下緣）：該側肩角、肘角為 NaN，該幀仍有效；規則法視為該手沒舉，蹲下靠 `shoulder_rise` 判斷。錄製時蹲下 / 跳躍不因手肘出畫面跳紅字。
+- **髖部看不到**（站太近、蹲下時髖部掉出畫面下緣）：該幀仍有效；肩角的軀幹方向改用影像垂直線，膝角 / `hip_ankle_height` / `torso_tilt` / `hip_y_px` 為 NaN。校正（站立）時髖部仍須看得到。
 
 **已知限制（重要）**：髖部中心是正規化原點，所以正規化後「髖部高度」永遠是 0，跳躍/蹲下必須和「站立校正基準」比較（見 M2）。另外正面拍攝時蹲下的膝蓋是往鏡頭方向彎，**2D 膝角不一定明顯變小**，蹲下判斷要以髖部高度為主、膝角為輔。
 
@@ -143,18 +145,18 @@ stretch_game/
 - 開局請使用者自然站立 `CALIBRATION_SEC = 3` 秒，收集有效幀
 - 基準值取中位數：`base_hip_y_px`、`base_shoulder_width_px`、`base_hip_ankle_height`
 - 有效幀少於期望幀數的 60% → 校正失敗，要求重來
-- 校正後每幀加一個特徵：`hip_rise = (base_hip_y_px - hip_y_px) / base_shoulder_width_px`（往上為正）
+- 校正後每幀加兩個特徵：`hip_rise = (base_hip_y_px - hip_y_px) / base_shoulder_width_px`、`shoulder_rise`（肩膀中心，同樣定義），往上為正；兩個基準都做 EMA 更新
 
 **window.py**
 - 以 timestamp 維護緩衝；每 `WINDOW_STRIDE_MS = 200` 產生一個視窗，長度 `WINDOW_MS`（可設 500 或 1000，預設 1000）
 - 視窗內有效幀比例 < `MIN_VALID_RATIO = 0.7` → 該視窗無效（回傳 None，不送分類）
-- 對 13 個逐幀特徵（12 + `hip_rise`）各算 `mean`、`std`、`max`、`min`、`delta`（末幀 − 首幀），
-  欄位名格式 `{feature}_{stat}`，例如 `L_shoulder_angle_mean`，共 65 維；欄位順序固定，存成 `WINDOW_FEATURE_NAMES`
+- 對 14 個逐幀特徵（12 + `hip_rise` + `shoulder_rise`）各算 `mean`、`std`、`max`、`min`、`delta`（末幀 − 首幀），
+  欄位名格式 `{feature}_{stat}`，例如 `L_shoulder_angle_mean`，共 70 維；欄位順序固定，存成 `WINDOW_FEATURE_NAMES`
 
 **classifiers/rule.py**（門檻全部放 config，以下是初始值，實測後再調）
 判斷優先順序：jump → squat → 手臂 → none
 1. `jump`：`hip_rise_max > JUMP_RISE = 0.25` 且 `hip_rise_max - hip_rise_min > JUMP_RANGE = 0.35`
-2. `squat`：`hip_rise_mean < SQUAT_DROP = -0.5`（髖部比站立低半個肩寬以上）
+2. `squat`：`hip_rise_mean < SQUAT_DROP`；髖部整窗看不到（`hip_rise_mean` 為 NaN）時改用 `shoulder_rise_mean < SQUAT_SHOULDER_DROP`。髖部看得到時只看髖部，避免彎腰（肩膀下降、髖部不動）誤判
 3. 手臂（左右各自判斷）：
    - 舉起條件：`shoulder_angle_mean >= ARM_RAISED_MIN = 25` 且 `elbow_angle_mean >= ELBOW_STRAIGHT_MIN = 140` 且 `shoulder_angle_std <= ARM_STABLE_STD = 12`（維持住才算）
    - 兩手同時舉起 → `none`（遊戲規定一次一隻手）
@@ -223,7 +225,7 @@ CALIBRATE → COUNTDOWN(3s) → PROMPT(3s) → FEEDBACK(1s) → WAIT_NEUTRAL →
 **tools/record.py**（錄製）
 - 錄製前取景檢查（`framing.py`）：肩膀上方留「上臂長 × 1.1」（180° 時手肘不出畫面）、髖部下方留「肩寬 × 1.5」（蹲下時髖部不出畫面）、左右各留一個上臂長（預估位置超出邊緣 0.5 肩寬以內都算合格，與逐幀判定一致），連續合格 1.5 秒才校正。
   起因：S1 第一次錄製站太近（只拍到脖子到小腿），135°/180°/蹲下資料幾乎全壞，需重錄。
-  原本要求腳踝入鏡、手腕不出畫面需站約 3 公尺太麻煩，改為只要求必要關鍵點（肩、肘、髖），約 2 公尺即可
+  原本要求腳踝入鏡、手腕不出畫面需站約 3 公尺太麻煩，改為只要求必要關鍵點（肩、肘、髖；之後髖部也改為選用，見蹲下改看肩膀），約 2 公尺即可
 - 錄製中逐幀記錄出畫面的關節（`out_of_frame`）並顯示紅字；影片以實測 FPS 寫入並記錄 `video_frame`
   （S1 實測只有 15 FPS，原本影片標成 30 FPS 導致播放快兩倍、抽查時間對不上）
 - 校正 → 倒數 → 每個試次：準備 `RECORD_PREP_MS = 1500` → 保持 `RECORD_HOLD_MS = 2000` → 休息 `RECORD_REST_MS = 1500`

@@ -53,6 +53,7 @@ JUMP_RISE = 0.25             # hip_rise_max 超過此值才算跳起來
 JUMP_RANGE = 0.35            # hip_rise_max - hip_rise_min 超過此值才算跳起落下
 # 蹲下
 SQUAT_DROP = -0.3            # hip_rise_mean 低於此值（髖部比站立低 0.3 個肩寬）
+SQUAT_SHOULDER_DROP = -0.3   # 髖部整窗看不到時：shoulder_rise_mean 低於此值也算蹲下
 # 手臂判定
 ARM_RAISED_MIN = 30          # 肩角 >= 此值才算舉起（主手）
 OTHER_ARM_RAISED_MIN = 40    # 「另一隻手」門檻：只用於「兩手同舉→none」判斷，防止身體傾斜誤觸發

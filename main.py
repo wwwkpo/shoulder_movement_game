@@ -75,7 +75,8 @@ def _open_frame_logger():
     config.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     path = config.OUTPUT_DIR / f"frame_features_{datetime.now():%Y%m%d_%H%M%S}.csv"
     stream = path.open("w", encoding="utf-8-sig", newline="")
-    columns = ["timestamp_ms", "valid", *FEATURE_NAMES, "hip_y_px", "shoulder_width_px"]
+    columns = ["timestamp_ms", "valid", *FEATURE_NAMES, "hip_y_px", "shoulder_width_px",
+               "shoulder_y_px"]
     writer = csv.DictWriter(stream, fieldnames=columns)
     writer.writeheader()
     return path, stream, writer
@@ -111,7 +112,7 @@ def run_viewer(args):
                     features, raw, missing = compute_frame_features(landmarks, frame.shape[1::-1])
                     ui.draw_skeleton(frame, landmarks, config.VISIBILITY_THRESHOLD)
                     if missing:
-                        status, ok = "Step back (shoulders-elbows-hips): " + ", ".join(missing[:4]), False
+                        status, ok = "Step back (shoulders not visible): " + ", ".join(missing[:4]), False
                     else:
                         status, ok = "OK", True
 
@@ -154,9 +155,9 @@ def run_viewer(args):
 # M2 / M3 Classify 模式
 # ------------------------------------------------------------------ #
 
-# 逐幀特徵 CSV（FEATURE_NAMES 全 12 個 + hip_rise + raw 兩欄）
-_FRAME_LOG_COLS = ["timestamp_ms", "valid", *FEATURE_NAMES,
-                   "hip_rise", "hip_y_px", "shoulder_width_px"]
+# 逐幀特徵 CSV（FEATURE_NAMES 全 12 個 + hip_rise / shoulder_rise + raw 三欄）
+_FRAME_LOG_COLS = ["timestamp_ms", "valid", *FEATURE_NAMES, "hip_rise", "shoulder_rise",
+                   "hip_y_px", "shoulder_width_px", "shoulder_y_px"]
 
 # 視窗特徵 CSV（含 confirmed 欄位）
 _WIN_LOG_COLS = ["timestamp_ms", "pred", "prob", "confirmed", *WINDOW_FEATURE_NAMES]
@@ -289,7 +290,7 @@ def run_classify(args):
                     features, raw, missing = compute_frame_features(landmarks, frame.shape[1::-1])
                     ui.draw_skeleton(frame, landmarks, config.VISIBILITY_THRESHOLD)
                     if missing:
-                        pose_status = "Step back (shoulders-elbows-hips)"
+                        pose_status = "Step back (shoulders not visible)"
                     else:
                         pose_status = "OK"
 
@@ -342,11 +343,12 @@ def run_classify(args):
                             row = {"timestamp_ms": ts, "valid": 1}
                             row.update(features)                          # 12 個 FEATURE_NAMES
                             row["hip_rise"] = feat_ext.get("hip_rise", "")
-                            row.update(raw)                               # hip_y_px, shoulder_width_px
+                            row["shoulder_rise"] = feat_ext.get("shoulder_rise", "")
+                            row.update(raw)                               # hip_y_px, shoulder_width_px, shoulder_y_px
                             frame_writer.writerow(row)
                         else:
                             row = {"timestamp_ms": ts, "valid": 0}
-                            for col in [*FEATURE_NAMES, "hip_rise", "hip_y_px", "shoulder_width_px"]:
+                            for col in _FRAME_LOG_COLS[2:]:
                                 row[col] = ""
                             frame_writer.writerow(row)
 
@@ -386,7 +388,7 @@ def run_classify(args):
 
                     # 每幀 EMA 更新 base_hip_y_px（FPS 無關，使用實際 dt）
                     if can_update_baseline and feat_ext is not None and calib is not None:
-                        calib.update_base_hip(raw["hip_y_px"], dt)
+                        calib.update_base_hip(raw["hip_y_px"], dt, raw["shoulder_y_px"])
 
                     _draw_classify_hud(display, fps_smoothed, pose_status,
                                        prediction, explain_lines, out_of_position)
@@ -492,7 +494,7 @@ def run_game(args):
                 if landmarks is not None:
                     features, raw, missing = compute_frame_features(landmarks, frame.shape[1::-1])
                     ui.draw_skeleton(frame, landmarks, config.VISIBILITY_THRESHOLD)
-                    pose_status = "Step back (shoulders-elbows-hips)" if missing else "OK"
+                    pose_status = "Step back (shoulders not visible)" if missing else "OK"
 
                 display = cv2.flip(frame, 1) if mirrored else frame
                 if features is not None:
@@ -569,7 +571,7 @@ def run_game(args):
                             can_update_baseline = False
 
                     if can_update_baseline and feat_ext is not None and calib is not None:
-                        calib.update_base_hip(raw["hip_y_px"], dt)
+                        calib.update_base_hip(raw["hip_y_px"], dt, raw["shoulder_y_px"])
 
                     # 更新狀態機
                     snapshot = game.update(ts, confirmed_label)

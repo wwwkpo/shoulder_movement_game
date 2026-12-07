@@ -8,7 +8,7 @@ tools/record.py 錄製時只存「逐幀」特徵（data/raw/*_frames.csv），
 逐幀 CSV 欄位（RAW_COLUMNS）
 ---------------------------
 subject, timestamp_ms, trial_id, target, phase, behavior, valid,
-13 個逐幀特徵（FEATURE_NAMES + hip_rise）, hip_y_px, shoulder_width_px,
+14 個逐幀特徵（FEATURE_NAMES + hip_rise + shoulder_rise）, hip_y_px, shoulder_width_px, shoulder_y_px,
 video_frame（影片中的幀編號）, out_of_frame（超出畫面的關鍵點；舊檔沒有這兩欄）
 
 phase：
@@ -44,11 +44,11 @@ import config  # noqa: E402
 from features import FEATURE_NAMES  # noqa: E402
 from window import SlidingWindow, WINDOW_FEATURE_NAMES  # noqa: E402
 
-FRAME_FEATURES = FEATURE_NAMES + ["hip_rise"]
+FRAME_FEATURES = FEATURE_NAMES + ["hip_rise", "shoulder_rise"]
 
 RAW_COLUMNS = [
     "subject", "timestamp_ms", "trial_id", "target", "phase", "behavior", "valid",
-    *FRAME_FEATURES, "hip_y_px", "shoulder_width_px",
+    *FRAME_FEATURES, "hip_y_px", "shoulder_width_px", "shoulder_y_px",
     "video_frame",    # 這一幀在 _video.mp4 中的編號（沒存影片時空白）
     "out_of_frame",   # 超出畫面的關鍵點（逗號分隔，空白 = 都在畫面內）
 ]
@@ -84,6 +84,9 @@ def load_frames(path) -> pd.DataFrame:
         if col in df.columns:
             df[col] = df[col].fillna("").astype(str)
     df["trial_id"] = df["trial_id"].fillna(-1).astype(int)
+    for col in FRAME_FEATURES:          # 舊檔沒有 shoulder_rise 等新特徵 → NaN
+        if col not in df.columns:
+            df[col] = np.nan
     return df
 
 

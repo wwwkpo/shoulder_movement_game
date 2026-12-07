@@ -107,9 +107,9 @@ def test_squat_lowers_hip():
 
 def test_low_visibility_rejected():
     lm = make_pose()
-    lm[L_ELBOW, 3] = 0.1
+    lm[L_SHOULDER, 3] = 0.1
     f, raw, missing = compute_frame_features(lm)
-    assert f is None and raw is None and missing == ["L_elbow"], missing
+    assert f is None and raw is None and missing == ["L_shoulder"], missing
     print("ok  必要關鍵點看不到時不計算特徵，並回報缺哪個點")
 
 
@@ -140,15 +140,50 @@ def test_wrist_out_of_frame():
 def test_elbow_out_of_frame_tolerance():
     # make_pose 肩寬 100px，容許量 0.5 × 肩寬 = 50px
     lm = make_pose(l_arm=180)
-    lm[L_ELBOW, 1] = -20          # 180° 時手肘略超出上緣：仍有效，肩角照算
+    lm[L_ELBOW, 1] = -20          # 180° 時手肘略超出上緣：照用，肩角照算
     f, _, missing = compute_frame_features(lm, frame_size=(1280, 800))
     assert f is not None and missing == [], missing
     assert f["L_shoulder_angle"] > 170, f["L_shoulder_angle"]
     lm = make_pose()
-    lm[R_ELBOW, 0] = -80          # 超出容許量 → 位置不可信，該幀無效
+    lm[R_ELBOW, 0] = -80          # 超出容許量 → 手肘不可信：該側肩角 / 肘角 NaN，該幀仍有效
     f, _, missing = compute_frame_features(lm, frame_size=(1280, 800))
-    assert f is None and missing == ["R_elbow"], missing
-    print("ok  手肘略出畫面仍有效；超出容許量才無效")
+    assert f is not None and missing == [], missing
+    assert math.isnan(f["R_shoulder_angle"]) and math.isnan(f["R_elbow_angle"])
+    assert not math.isnan(f["L_shoulder_angle"])
+    lm = make_pose()
+    lm[[L_SHOULDER, R_SHOULDER], 1] = -200   # 肩膀是唯一的必要點（兩肩都在上緣外）
+    f, _, missing = compute_frame_features(lm, frame_size=(1280, 800))
+    assert f is None and missing == ["L_shoulder", "R_shoulder"], missing
+    print("ok  手肘略出畫面照用；超出容許量 → 該側手臂特徵 NaN；肩膀出畫面才無效")
+
+
+def test_squat_elbows_hips_out():
+    """S1 的狀況：蹲下時髖部、垂著的手肘都掉出下緣 → 仍有效，靠 shoulder_y_px 判斷蹲下。"""
+    lm = make_pose(hip_drop=400)
+    for i in (L_KNEE, R_KNEE, L_ANKLE, R_ANKLE, L_ELBOW, R_ELBOW, L_WRIST, R_WRIST):
+        lm[i, 1] += 600
+    lm[[L_SHOULDER, R_SHOULDER], 1] += 300
+    f, raw, missing = compute_frame_features(lm, frame_size=(1280, 800))
+    assert f is not None and missing == [], missing
+    assert math.isnan(f["L_shoulder_angle"]) and math.isnan(f["R_shoulder_angle"])
+    assert math.isnan(raw["hip_y_px"]) and raw["shoulder_y_px"] == 600
+    print("ok  蹲下手肘 + 髖部出畫面：仍有效，有 shoulder_y_px")
+
+
+def test_hips_out_of_frame():
+    """蹲下時髖部掉出畫面：該幀仍有效，肩角改用垂直線，髖部相關特徵 NaN。"""
+    lm = make_pose(l_arm=90, hip_drop=400)       # 髖部 y=900，畫面高 800
+    for i in (L_KNEE, R_KNEE, L_ANKLE, R_ANKLE):
+        lm[i, 1] += 400
+    f, raw, missing = compute_frame_features(lm, frame_size=(1280, 800))
+    assert f is not None and missing == [], missing
+    assert abs(f["L_shoulder_angle"] - 90) < 3, f["L_shoulder_angle"]   # 合成骨架軀幹略斜
+    assert abs(f["R_shoulder_angle"] - 10) < 3, f["R_shoulder_angle"]
+    for k in ("L_knee_angle", "hip_ankle_height", "torso_tilt"):
+        assert math.isnan(f[k]), k
+    assert math.isnan(raw["hip_y_px"]) and raw["shoulder_y_px"] == 300
+    print("ok  髖部出畫面：肩角用垂直線，髖部相關特徵 NaN，仍有 shoulder_y_px")
+
 
 if __name__ == "__main__":
     test_shoulder_angles()
@@ -159,4 +194,6 @@ if __name__ == "__main__":
     test_optional_points_nan()
     test_wrist_out_of_frame()
     test_elbow_out_of_frame_tolerance()
+    test_hips_out_of_frame()
+    test_squat_elbows_hips_out()
     print("全部通過")

@@ -17,9 +17,9 @@ from window import SlidingWindow, WINDOW_FEATURE_NAMES
 # 測試輔助
 
 def make_features(val: float) -> dict:
-    """產生一個所有 13 個特徵都等於 val 的 features dict。"""
+    """產生一個所有 14 個特徵都等於 val 的 features dict。"""
     from features import FEATURE_NAMES
-    keys = FEATURE_NAMES + ["hip_rise"]
+    keys = FEATURE_NAMES + ["hip_rise", "shoulder_rise"]
     return {k: val for k in keys}
 
 
@@ -71,7 +71,7 @@ def test_stats_constant_signal():
     assert results, "應有視窗輸出"
     r = results[-1]
     from features import FEATURE_NAMES
-    for feat in FEATURE_NAMES + ["hip_rise"]:
+    for feat in FEATURE_NAMES + ["hip_rise", "shoulder_rise"]:
         assert abs(r[f"{feat}_mean"] - val) < 1e-9, f"{feat}_mean={r[f'{feat}_mean']} != {val}"
         assert abs(r[f"{feat}_std"]) < 1e-9, f"{feat}_std 應為 0"
         assert abs(r[f"{feat}_delta"]) < 1e-9, f"{feat}_delta 應為 0"
@@ -94,7 +94,7 @@ def test_delta_first_last_valid():
     r = results[-1]
     from features import FEATURE_NAMES
     expected_delta = vals[-1] - vals[0]
-    for feat in FEATURE_NAMES + ["hip_rise"]:
+    for feat in FEATURE_NAMES + ["hip_rise", "shoulder_rise"]:
         assert abs(r[f"{feat}_delta"] - expected_delta) < 1e-6, (
             f"{feat}_delta={r[f'{feat}_delta']} != {expected_delta}"
         )
@@ -194,7 +194,7 @@ def test_delta_uses_valid_frames_only():
     r = results[-1]
     from features import FEATURE_NAMES
     expected_delta = 10.0 - 0.0  # 末有效幀(10.0) − 首有效幀(0.0)
-    for feat in FEATURE_NAMES + ["hip_rise"]:
+    for feat in FEATURE_NAMES + ["hip_rise", "shoulder_rise"]:
         assert abs(r[f"{feat}_delta"] - expected_delta) < 1e-6, (
             f"{feat}_delta={r[f'{feat}_delta']} != {expected_delta}"
         )
@@ -206,7 +206,7 @@ def test_delta_uses_valid_frames_only():
 
 def test_window_feature_names():
     from features import FEATURE_NAMES
-    expected_count = (len(FEATURE_NAMES) + 1) * 5  # 13 特徵 × 5 統計
+    expected_count = (len(FEATURE_NAMES) + 2) * 5  # 14 特徵 × 5 統計
     assert len(WINDOW_FEATURE_NAMES) == expected_count, (
         f"WINDOW_FEATURE_NAMES 長度應為 {expected_count}，得到 {len(WINDOW_FEATURE_NAMES)}"
     )
@@ -250,7 +250,7 @@ def test_std_ddof0():
     r = results[-1]
     from features import FEATURE_NAMES
     expected_std = 1.0  # ddof=0
-    for feat in FEATURE_NAMES + ["hip_rise"]:
+    for feat in FEATURE_NAMES + ["hip_rise", "shoulder_rise"]:
         assert abs(r[f"{feat}_std"] - expected_std) < 1e-9, (
             f"{feat}_std={r[f'{feat}_std']:.6f} != {expected_std} (應為 ddof=0)"
         )

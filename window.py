@@ -26,7 +26,7 @@
 統計量只用該特徵有值的幀計算；視窗內該特徵完全沒有值 → 五個統計量都是 NaN。
 （舊版填 0.0，會讓「肘角 = 0」被誤認成手彎到底。）
 
-特徵欄位共 13 × 5 = 65 維，欄位名格式 {feature}_{stat}，
+特徵欄位共 14 × 5 = 70 維，欄位名格式 {feature}_{stat}，
 例如 L_shoulder_angle_mean。欄位順序固定於 WINDOW_FEATURE_NAMES。
 
 ML 訓練資料與規則法使用同一份 window_features，不得改動此格式。
@@ -40,8 +40,8 @@ import numpy as np
 import config
 from features import FEATURE_NAMES
 
-# 13 個逐幀特徵（12 個基本 + hip_rise，由 CalibrationResult.add_hip_rise 加入）
-_FRAME_FEATURES = FEATURE_NAMES + ["hip_rise"]
+# 14 個逐幀特徵（12 個基本 + hip_rise、shoulder_rise，由 CalibrationResult.add_hip_rise 加入）
+_FRAME_FEATURES = FEATURE_NAMES + ["hip_rise", "shoulder_rise"]
 _STATS = ["mean", "std", "max", "min", "delta"]
 
 # 視窗特徵欄位順序（固定，ML 訓練資料與規則法共用）

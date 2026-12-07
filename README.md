@@ -112,7 +112,7 @@ python main.py --mode game --video assets/sample.mp4
 | `pred` | 規則法預測類別 |
 | `prob` | 預測機率 |
 | `confirmed` | 是否為判定成立的視窗（0/1） |
-| `{feature}_{stat}` × 65 | 視窗特徵（13 種特徵 × 5 統計量） |
+| `{feature}_{stat}` × 70 | 視窗特徵（14 種特徵 × 5 統計量） |
 
 ---
 
@@ -124,7 +124,7 @@ stretch_game/
 ├── game.py              # 遊戲狀態機（COUNTDOWN → PROMPT → FEEDBACK → WAIT_NEUTRAL → RESULT）
 ├── logger.py            # CSV 記錄器（game_results + window_features）
 ├── judge.py             # 連續視窗判定（連續 N 次相同預測 → 確認）
-├── window.py            # 滑動視窗（500ms 長度、200ms stride，65 維特徵）
+├── window.py            # 滑動視窗（500ms 長度、200ms stride，70 維特徵）
 ├── calibration.py       # 站立校正 + EMA 基準更新
 ├── features.py          # 逐幀特徵計算（肩角、髖高、膝角等）
 ├── pose.py              # MediaPipe Pose 封裝
@@ -203,7 +203,7 @@ python tools/record.py --subject S1 --save-video
 #    開始前會做取景檢查：自然站立，只需肩、手肘、髖部在所有動作中都入鏡（約站 2 公尺）：
 #    肩膀上方留 180° 舉手時手肘的空間、髖部下方留蹲下的空間（略超出 0.5 個肩寬以內也算合格）；
 #    手腕 / 膝蓋 / 腳踝出畫面沒關係。
-#    連續合格 1.5 秒才進入校正；錄製中肩 / 手肘 / 髖出畫面超過 0.5 個肩寬才顯示紅字
+#    連續合格 1.5 秒才進入校正；錄製中肩 / 手肘出畫面超過 0.5 個肩寬才顯示紅字（蹲下、跳躍只看肩膀）
 #    x = 作廢目前試次並重錄；空白鍵 = 暫停（繼續時本次重錄）；q = 存檔結束
 
 # 2. 抽查：目標角度 vs 實測角度，抽 20% 試次對照影片

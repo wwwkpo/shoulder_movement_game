@@ -87,5 +87,27 @@ class TestBaselineUpdate(unittest.TestCase):
         self.assertFalse(baseline_update_ok("none", win))
 
 
+class TestShoulderRise(unittest.TestCase):
+
+    def test_shoulder_rise_and_nan_hip(self):
+        cal = CalibrationResult(500.0, 100.0, 0.0, base_shoulder_y_px=300.0)
+        f = cal.add_hip_rise({}, {"hip_y_px": float("nan"), "shoulder_y_px": 360.0,
+                                  "shoulder_width_px": 100.0})
+        self.assertTrue(math.isnan(f["hip_rise"]))
+        self.assertAlmostEqual(f["shoulder_rise"], -0.6)
+
+    def test_update_skips_nan(self):
+        cal = CalibrationResult(500.0, 100.0, 0.0, base_shoulder_y_px=300.0)
+        cal.update_base_hip(float("nan"), 1.0, 320.0)
+        self.assertEqual(cal.base_hip_y_px, 500.0)
+        self.assertGreater(cal.base_shoulder_y_px, 300.0)
+
+    def test_old_signature(self):
+        cal = CalibrationResult(500.0, 100.0, 0.0)          # 沒有肩膀基準 → shoulder_rise NaN
+        f = cal.add_hip_rise({}, {"hip_y_px": 500.0, "shoulder_y_px": 300.0})
+        self.assertEqual(f["hip_rise"], 0.0)
+        self.assertTrue(math.isnan(f["shoulder_rise"]))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
