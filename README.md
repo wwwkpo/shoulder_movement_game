@@ -209,6 +209,11 @@ python tools/record.py --subject S1 --save-video
 # 2. 抽查：目標角度 vs 實測角度，抽 20% 試次對照影片
 python tools/spot_check.py
 
+# （選用）特徵或有效幀規則改了之後，用錄製影片重算逐幀特徵，不必重錄
+#    寫回原位，原檔第一次會備份成 *_frames.orig.csv / *_trials.orig.csv（可重複執行）
+#    舊檔沒有 video_frame 欄時用髖部高度自動對齊影片；對不上就停下來不寫檔
+python tools/reprocess.py
+
 # 3. 評估：規則法 / LR / RF / XGBoost，留一人交叉驗證，比較 500 與 1000ms 視窗
 python tools/train_eval.py --save-models
 

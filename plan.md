@@ -102,6 +102,7 @@ stretch_game/
 │   ├── record.py      # ✅ M6 錄製工具（提示＋參考線＋自動標記）
 │   ├── dataset.py     # ✅ M6 逐幀 → 視窗資料集（含過渡視窗標記）
 │   ├── spot_check.py  # ✅ M6 目標 vs 實測角度、20% 抽查清單
+│   ├── reprocess.py   # ✅ M6 用錄製影片重算逐幀特徵（規則改了不必重錄）
 │   └── train_eval.py  # ✅ M6 四方法 LOSO 比較、過渡實驗
 ├── data/raw/          # M6 錄製資料（進版控，交付物「標記資料集」）
 ├── models/            # .task / .joblib 模型檔（不進版控）
@@ -235,6 +236,8 @@ CALIBRATE → COUNTDOWN(3s) → PROMPT(3s) → FEEDBACK(1s) → WAIT_NEUTRAL →
 視窗完全落在同一試次的保持段（或無動作腳本）才標記；其餘為過渡視窗，保留給即時判定模擬。
 
 **tools/spot_check.py**：各側舉類別目標角度 vs 實測平均肩角、角度落在其他等級的試次、隨機抽 20% 試次清單（含影片時間點）。
+
+**tools/reprocess.py**：用錄製影片重跑 MediaPipe 重算逐幀特徵，標記沿用原 CSV；hip_rise 基準取 intro 站立幀中位數並照錄製規則 EMA 更新；試次的 hold_frames / 實測角度重算。舊檔（無 video_frame）用髖部像素高度自動對齊影片幀（開頭、結尾都要對得上）。原檔備份為 `.orig.csv`。
 
 **tools/train_eval.py**（四方法比較）
 - 規則法 / LR / RF / XGBoost，留一人交叉驗證（每位受試者輪流當測試者）
