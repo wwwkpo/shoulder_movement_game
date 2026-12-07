@@ -217,6 +217,10 @@ CALIBRATE → COUNTDOWN(3s) → PROMPT(3s) → FEEDBACK(1s) → WAIT_NEUTRAL →
 ### M6 — 資料錄製與機器學習（程式完成，待錄資料）
 
 **tools/record.py**（錄製）
+- 錄製前取景檢查（`framing.py`）：腳踝入鏡、肩膀上方留「手臂長 × 1.1」、左右各留一個手臂長，連續合格 1.5 秒才校正。
+  起因：S1 第一次錄製站太近（只拍到脖子到小腿），135°/180°/蹲下資料幾乎全壞，需重錄
+- 錄製中逐幀記錄出畫面的關節（`out_of_frame`）並顯示紅字；影片以實測 FPS 寫入並記錄 `video_frame`
+  （S1 實測只有 15 FPS，原本影片標成 30 FPS 導致播放快兩倍、抽查時間對不上）
 - 校正 → 倒數 → 每個試次：準備 `RECORD_PREP_MS = 1500` → 保持 `RECORD_HOLD_MS = 2000` → 休息 `RECORD_REST_MS = 1500`
 - 10 種動作各 `RECORD_TRIALS_PER_LABEL = 10` 次，打亂且不連續重複；之後依 §5 腳本錄無動作 6 段 × 10 秒
 - 保持階段自動標記為目標類別；`x` 作廢重錄、空白鍵暫停（本次重錄）；`--save-video` 存原始影片供抽查

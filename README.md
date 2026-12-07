@@ -200,6 +200,8 @@ jump → squat → 手臂舉起（左/右 × 45/90/135/180°）→ none
 ```bash
 # 1. 錄製：每位受試者 10 種動作 × 10 次 + 無動作腳本 60 秒（約 9 分鐘）
 python tools/record.py --subject S1 --save-video
+#    開始前會做取景檢查：自然站立，腳踝要入鏡、肩膀上方要留 180° 舉手的空間（約站 3 公尺），
+#    連續合格 1.5 秒才進入校正；錄製中關節出畫面會顯示紅字
 #    x = 作廢目前試次並重錄；空白鍵 = 暫停（繼續時本次重錄）；q = 存檔結束
 
 # 2. 抽查：目標角度 vs 實測角度，抽 20% 試次對照影片
@@ -215,6 +217,7 @@ python tools/train_eval.py --transition-none
 python main.py --mode game --classifier ml --model models/ml_rf_500.joblib
 ```
 
+- 影片（`--save-video`）以校正時實測的 FPS 寫入，播放速度正確；`frames.csv` 的 `video_frame` 欄對應影片幀編號，`out_of_frame` 欄記錄出畫面的關節。影片常超過 GitHub 100MB 上限，不要 commit。
 - 錄製只存逐幀特徵（`data/raw/*_frames.csv`），`tools/dataset.py` 離線切視窗；同一份錄製可比較不同視窗長度。
 - 視窗完全落在「保持」階段才標記為該動作；擺姿勢、放下的過渡視窗不當訓練資料，但會用來模擬即時判定（試次命中率、判定延遲）。
 - 過渡實驗（`--transition-none`）：測試集不變，只多了訓練資料；報告會列出 `_tr` 與原方法的差值。`transition_false_rate`（手還在動卻判成動作的比例）下降是收穫，試次命中率下降、判定延遲變長是代價。保持開始前 `TRANSITION_MARGIN_MS`（300ms）內的視窗不算過渡，避免把已經舉到位的畫面標成 none。過渡視窗數量約為無動作腳本的 4 倍，所以訓練權重會分兩層調整：每個類別總權重相同，none 類別內部過渡與腳本各佔 `TRANSITION_NONE_SHARE`（預設 0.5）。

@@ -7,7 +7,11 @@
 輸出：
   1. 各側舉類別「目標角度 vs 保持期間實測平均肩角」（平均、標準差、最大偏差）
   2. 實測角度落在別的等級區間的試次（可能標錯或沒舉到位，優先檢查）
-  3. 隨機抽 ratio 比例的試次清單（含影片中的時間點），寫到 data/spot_check.csv
+  3. 保持期間有關節出畫面的試次（取景問題，資料不可信）
+  4. 隨機抽 ratio 比例的試次清單（含影片中的時間點），寫到 data/spot_check.csv
+
+影片時間點用 frames.csv 的 video_frame ÷ 影片檔的 FPS 計算，和播放器顯示的時間一致。
+舊錄製檔沒有 video_frame 欄位時無法對應，video_time_s 留空。
 """
 import argparse
 import sys
@@ -19,7 +23,37 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import config  # noqa: E402
 from classifiers.rule import _angle_grade  # noqa: E402
-from tools.dataset import load_trials  # noqa: E402
+from tools.dataset import load_frames, load_trials  # noqa: E402
+
+
+def _video_fps(path: Path) -> float | None:
+    if not path.is_file():
+        return None
+    import cv2
+    cap = cv2.VideoCapture(str(path))
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    cap.release()
+    return fps if fps and fps > 0 else None
+
+
+def session_frame_info(frames_path: Path) -> pd.DataFrame:
+    """每個試次：保持開始的影片時間（秒）、保持期間出畫面的幀比例。"""
+    f = load_frames(frames_path)
+    hold = f[f["phase"].isin(["hold", "none"])]
+    out = pd.DataFrame({"trial_id": sorted(hold["trial_id"].unique())})
+    if "out_of_frame" in f.columns:
+        oof = hold.groupby("trial_id")["out_of_frame"].apply(lambda s: (s != "").mean())
+        out["out_of_frame_ratio"] = out["trial_id"].map(oof).round(2)
+    else:
+        out["out_of_frame_ratio"] = float("nan")
+    fps = _video_fps(frames_path.with_name(frames_path.name.replace("_frames.csv", "_video.mp4")))
+    if "video_frame" in f.columns and fps:
+        vf = pd.to_numeric(hold["video_frame"], errors="coerce")
+        first = vf.groupby(hold["trial_id"]).min()
+        out["video_time_s"] = (out["trial_id"].map(first) / fps).round(1)
+    else:
+        out["video_time_s"] = float("nan")
+    return out
 
 
 def main():
@@ -37,6 +71,9 @@ def main():
     for f in files:
         t = load_trials(f)
         t["session"] = f.name.replace("_trials.csv", "")
+        fp = f.with_name(f.name.replace("_trials.csv", "_frames.csv"))
+        if fp.is_file():
+            t = t.merge(session_frame_info(fp), on="trial_id", how="left")
         parts.append(t)
     trials = pd.concat(parts, ignore_index=True)
     trials = trials[trials["discarded"] == 0].copy()
@@ -60,12 +97,22 @@ def main():
     if len(off):
         print(off[["session", "trial_id", "target", "measured_angle_mean"]].to_string(index=False))
 
-    sample = trials.groupby("subject", group_keys=False).apply(
-        lambda g: g.sample(frac=args.ratio, random_state=args.seed))
-    # 影片時間點：影片從錄製開始算，hold_start_ms 即影片中的毫秒位置（近似）
-    sample = sample.assign(video_time_s=(pd.to_numeric(sample["hold_start_ms"]) / 1000).round(1))
+    if "out_of_frame_ratio" not in trials.columns or trials["out_of_frame_ratio"].isna().all():
+        print("\n（舊錄製檔沒有出畫面紀錄，無法檢查取景；影片時間點也無法對應）")
+    else:
+        bad = trials[trials["out_of_frame_ratio"] > 0.2]
+        print(f"\n== 保持期間 > 20% 的幀有關節出畫面：{len(bad)} 筆（取景問題，資料不可信）==")
+        if len(bad):
+            print(bad[["session", "trial_id", "target", "out_of_frame_ratio", "video_time_s"]]
+                  .to_string(index=False))
+
+    sample = pd.concat([g.sample(frac=args.ratio, random_state=args.seed)
+                        for _, g in trials.groupby("subject")])
+    for col in ("video_time_s", "out_of_frame_ratio"):
+        if col not in sample.columns:
+            sample[col] = float("nan")
     cols = ["session", "subject", "trial_id", "target", "behavior", "video_time_s",
-            "measured_angle_mean"]
+            "measured_angle_mean", "out_of_frame_ratio"]
     sample[cols].assign(ok="").to_csv(args.out, index=False, encoding="utf-8-sig")
     print(f"\n已抽 {len(sample)} / {len(trials)} 個試次 → {args.out}（看影片後在 ok 欄填 Y/N）")
 

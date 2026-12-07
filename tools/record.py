@@ -7,9 +7,11 @@
     python tools/record.py --subject S1 --none-only     # 只錄無動作腳本
     python tools/record.py --subject S1 --video x.mp4   # 用影片檔測試流程
 
-流程：校正（自然站立 3 秒）→ 倒數 → 每個試次：準備(prep) → 保持(hold) → 休息(rest)
+流程：取景檢查 → 校正（自然站立 3 秒）→ 倒數 → 每個試次：準備(prep) → 保持(hold) → 休息(rest)
       → 動作錄完後依腳本錄 6 段無動作（每段 10 秒）。
 提示出現時畫目標角度參考線；保持期間的幀自動標記為目標類別。
+取景檢查：自然站立，腳踝要入鏡、肩膀上方要留 180° 舉手的空間，連續合格 1.5 秒才開始校正
+（畫面上的青色線是預估的舉手最高點與腳踝位置）。錄製中關節出畫面會顯示紅字提醒。
 
 按鍵：
     x        作廢目前試次並重錄（做錯、沒入鏡時按；休息時按也算目前這次）
@@ -20,7 +22,8 @@
 輸出（data/raw/）：
     {subject}_{時間}_frames.csv   逐幀特徵（tools/dataset.py 離線切視窗）
     {subject}_{時間}_trials.csv   每個試次起訖時間、是否作廢、實測平均肩角
-    {subject}_{時間}_video.mp4    原始影片（--save-video）
+    {subject}_{時間}_video.mp4    原始影片（--save-video；校正完成後開始錄，
+                                  以實測 FPS 寫入，播放速度正確；frames.csv 的 video_frame 對應幀編號）
 """
 import argparse
 import random
@@ -237,6 +240,7 @@ def run(args):
     import cv2
     import ui
     from calibration import Calibrator, baseline_update_ok
+    from framing import check_framing, draw_framing_guide, out_of_frame
     from classifiers.rule import RuleClassifier
     from features import compute_frame_features
     from pose import PoseEstimator
@@ -259,11 +263,15 @@ def run(args):
     rule = RuleClassifier()
     win = SlidingWindow()
     calibrator, calib = Calibrator(), None
+    framing_ok_since = None              # 取景連續合格的起點（ts）
+    framing_done = args.skip_framing_check
+    calib_ts: list[int] = []             # 校正期間時間戳，用來估實際 FPS（影片寫入速度）
+    video_frame = -1
     mirrored, paused = config.MIRROR_DISPLAY, False
     fps, last_time, display = 0.0, time.monotonic(), None
     can_update_baseline = False
 
-    print(f"受試者 {args.subject}：共 {schedule.n_total} 個項目。先自然站立 3 秒校正。")
+    print(f"受試者 {args.subject}：共 {schedule.n_total} 個項目。先檢查取景，再自然站立 3 秒校正。")
     try:
         while True:
             if not paused:
@@ -271,13 +279,10 @@ def run(args):
                 if frame is None:
                     print("影片結束或讀不到畫面。")
                     break
-                if args.save_video:
-                    if video_writer is None:
-                        h, w = frame.shape[:2]
-                        video_writer = cv2.VideoWriter(
-                            str(out_dir / f"{stem}_video.mp4"),
-                            cv2.VideoWriter_fourcc(*"mp4v"), config.CAMERA_FPS, (w, h))
+                # 影片在校正完成後才開始寫（寫原始影格，未畫骨架）
+                if video_writer is not None:
                     video_writer.write(frame)
+                    video_frame += 1
 
                 landmarks = estimator.detect(frame, ts)
                 features = raw = None
@@ -297,17 +302,50 @@ def run(args):
                 if dt > 0:
                     fps = 0.9 * fps + 0.1 / dt if fps else 1.0 / dt
 
-                if calib is None:
+                h, w = display.shape[:2]
+                if not framing_done:
+                    # ---- 取景檢查 ----
+                    if landmarks is None:
+                        framing_ok_since = None
+                        msgs = ["偵測不到人：請站到鏡頭前，全身入鏡"]
+                    else:
+                        res = check_framing(landmarks, w, h)
+                        draw_framing_guide(display, res, mirrored)
+                        msgs = res.problems or ["取景 OK，請保持不動…"]
+                        if res.ok:
+                            framing_ok_since = ts if framing_ok_since is None else framing_ok_since
+                            if ts - framing_ok_since >= config.FRAMING_OK_MS:
+                                framing_done = True
+                                print("取景 OK，開始校正。")
+                        else:
+                            framing_ok_since = None
+                    ui.put_text_pil(display, "取景檢查：請自然站立", (w // 2, 50), ui.CYAN, 40, center=True)
+                    for i, m in enumerate(msgs):
+                        color = ui.GREEN if m.startswith("取景 OK") else ui.RED
+                        ui.put_text_pil(display, m, (w // 2, h - ui.BOTTOM_MSG_OFFSET - 50 * (len(msgs) - 1 - i)),
+                                        color, 32, center=True)
+                elif calib is None:
                     msg, done = calibrator.feed(ts, features, raw)
+                    calib_ts.append(ts)
                     if done:
                         if calibrator.success:
                             calib = calibrator.result
                             schedule.start(ts)
                             print("校正成功，開始錄製。")
+                            if args.save_video:
+                                span = calib_ts[-1] - calib_ts[0]
+                                rec_fps = (len(calib_ts) - 1) * 1000 / span if span > 0 else config.CAMERA_FPS
+                                video_writer = cv2.VideoWriter(
+                                    str(out_dir / f"{stem}_video.mp4"),
+                                    cv2.VideoWriter_fourcc(*"mp4v"), round(rec_fps, 2), (w, h))
+                                print(f"實測 FPS {rec_fps:.1f}，影片以此速度寫入。")
+                            if rec_fps_warn(calib_ts):
+                                print(f"[注意] 實測 FPS 只有 {rec_fps_warn(calib_ts):.1f}，"
+                                      "光線不足時相機會自動降幀，請開燈補光。")
                         else:
                             print(f"[校正失敗] {msg} → 重試")
                             calibrator = Calibrator()
-                    h, w = display.shape[:2]
+                            calib_ts = []
                     ui.put_text_pil(display, msg, (w // 2, h - ui.BOTTOM_MSG_OFFSET), ui.YELLOW, 36, center=True)
                 else:
                     feat_ext = None
@@ -323,16 +361,22 @@ def run(args):
                         calib.update_base_hip(raw["hip_y_px"], dt)
 
                     info = schedule.update(ts, feat_ext)
+                    oof = out_of_frame(landmarks, w, h) if landmarks is not None else []
                     row = {"subject": args.subject, "timestamp_ms": ts,
                            "trial_id": info["trial_id"], "target": info["target"],
                            "phase": info["phase"], "behavior": info["behavior"],
-                           "valid": int(feat_ext is not None)}
+                           "valid": int(feat_ext is not None),
+                           "video_frame": video_frame if video_writer is not None else "",
+                           "out_of_frame": ",".join(oof)}
                     if feat_ext is not None:
                         row.update(feat_ext)
                         row.update(raw)
                     if info["phase"] != "done":
                         writer.write(row)
                     _draw(display, info, landmarks, mirrored, pose_status, fps)
+                    if oof and info["phase"] in ("hold", "none"):
+                        ui.put_text_pil(display, f"出畫面：{'、'.join(oof[:3])}（往後退；這次可按 x 重錄）",
+                                        (w // 2, 110), ui.RED, 30, center=True)
 
             if display is not None:
                 if paused:
@@ -367,6 +411,14 @@ def run(args):
         print(f"試次紀錄：{trials_path}（有效 {kept} / 共 {len(schedule.trials)}）")
 
 
+def rec_fps_warn(ts_list: list[int], low: float = 20.0) -> float | None:
+    """校正期間實測 FPS 低於 low 時回傳該 FPS（提醒補光），否則 None。"""
+    if len(ts_list) < 2 or ts_list[-1] == ts_list[0]:
+        return None
+    fps = (len(ts_list) - 1) * 1000 / (ts_list[-1] - ts_list[0])
+    return fps if fps < low else None
+
+
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(description="錄製訓練資料（自動標記）")
     ap.add_argument("--subject", required=True, help="受試者代號，例如 S1（留一人交叉驗證用）")
@@ -378,6 +430,8 @@ def parse_args(argv=None):
     ap.add_argument("--video", help="影片檔路徑；不給就用 Webcam")
     ap.add_argument("--save-video", action="store_true", help="同時存原始影片（人工抽查用）")
     ap.add_argument("--out-dir", default=str(config.DATA_DIR / "raw"))
+    ap.add_argument("--skip-framing-check", action="store_true",
+                    help="跳過取景檢查（只在用 --video 測流程時使用）")
     return ap.parse_args(argv)
 
 

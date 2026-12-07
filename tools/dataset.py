@@ -8,7 +8,8 @@ tools/record.py 錄製時只存「逐幀」特徵（data/raw/*_frames.csv），
 逐幀 CSV 欄位（RAW_COLUMNS）
 ---------------------------
 subject, timestamp_ms, trial_id, target, phase, behavior, valid,
-13 個逐幀特徵（FEATURE_NAMES + hip_rise）, hip_y_px, shoulder_width_px
+13 個逐幀特徵（FEATURE_NAMES + hip_rise）, hip_y_px, shoulder_width_px,
+video_frame（影片中的幀編號）, out_of_frame（超出畫面的關鍵點；舊檔沒有這兩欄）
 
 phase：
     prep  提示出現、正在擺姿勢（不當訓練資料）
@@ -48,6 +49,8 @@ FRAME_FEATURES = FEATURE_NAMES + ["hip_rise"]
 RAW_COLUMNS = [
     "subject", "timestamp_ms", "trial_id", "target", "phase", "behavior", "valid",
     *FRAME_FEATURES, "hip_y_px", "shoulder_width_px",
+    "video_frame",    # 這一幀在 _video.mp4 中的編號（沒存影片時空白）
+    "out_of_frame",   # 超出畫面的關鍵點（逗號分隔，空白 = 都在畫面內）
 ]
 
 TRIAL_COLUMNS = [
@@ -77,8 +80,9 @@ def find_sessions(data_dir) -> list[tuple[Path, Path | None]]:
 
 def load_frames(path) -> pd.DataFrame:
     df = pd.read_csv(path, encoding="utf-8-sig", dtype={"subject": str})
-    for col in ("target", "phase", "behavior"):
-        df[col] = df[col].fillna("").astype(str)
+    for col in ("target", "phase", "behavior", "out_of_frame"):
+        if col in df.columns:
+            df[col] = df[col].fillna("").astype(str)
     df["trial_id"] = df["trial_id"].fillna(-1).astype(int)
     return df
 

@@ -20,3 +20,6 @@ outputs/
 # OS
 .DS_Store
 Thumbs.db
+
+# 錄製影片（體積大，常超過 GitHub 100MB 上限；另存雲端硬碟）
+data/raw/*.mp4
