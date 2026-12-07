@@ -5,6 +5,8 @@
 
 ---
 
+> 完整操作步驟（安裝、玩遊戲、錄資料、檢查、訓練、常見問題）見 [docs/OPERATION_GUIDE.md](docs/OPERATION_GUIDE.md)。
+
 ## 環境需求
 
 - Python 3.10+
