@@ -103,6 +103,7 @@ stretch_game/
 │   ├── dataset.py     # ✅ M6 逐幀 → 視窗資料集（含過渡視窗標記）
 │   ├── spot_check.py  # ✅ M6 目標 vs 實測角度、20% 抽查清單
 │   ├── reprocess.py   # ✅ M6 用錄製影片重算逐幀特徵（規則改了不必重錄）
+│   ├── exclude.py     # ✅ M6 事後排除 / 還原試次（*_excluded.csv，不改原始 CSV）
 │   └── train_eval.py  # ✅ M6 四方法 LOSO 比較、過渡實驗
 ├── data/raw/          # M6 錄製資料（進版控，交付物「標記資料集」）
 ├── models/            # .task / .joblib 模型檔（不進版控）
@@ -240,6 +241,9 @@ CALIBRATE → COUNTDOWN(3s) → PROMPT(3s) → FEEDBACK(1s) → WAIT_NEUTRAL →
 **tools/spot_check.py**：各側舉類別目標角度 vs 實測平均肩角、角度落在其他等級的試次、隨機抽 20% 試次清單（含影片時間點）。
 
 **tools/reprocess.py**：用錄製影片重跑 MediaPipe 重算逐幀特徵，標記沿用原 CSV；hip_rise 基準取 intro 站立幀中位數並照錄製規則 EMA 更新；試次的 hold_frames / 實測角度重算。舊檔（無 video_frame）用髖部像素高度自動對齊影片幀（開頭、結尾都要對得上）。原檔備份為 `.orig.csv`。
+
+**tools/exclude.py**：事後排除錄完才發現不能用的試次（依受試者 / session + 類別或 trial_id），紀錄存在 `*_excluded.csv`；`dataset.load_trials()` 讀取時套用（discarded=1、excluded=1），reprocess 讀原始標記時不套用，所以重算不會蓋掉。`--restore` 還原、`--list` 查看。
+S1（`S1_20261207_164300`）的 135° / 180° 因站太近、手肘被放錯位置而排除（影片與 CSV 保留，待其他受試者錄完後用 LOSO 比較加入與否）。
 
 **tools/train_eval.py**（四方法比較）
 - 規則法 / LR / RF / XGBoost，留一人交叉驗證（每位受試者輪流當測試者）

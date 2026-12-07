@@ -19,6 +19,11 @@ phase：
 
 試次 CSV（*_trials.csv，TRIAL_COLUMNS）記錄每個試次的起訖時間與是否作廢。
 
+事後排除（*_excluded.csv，EXCLUDED_COLUMNS，tools/exclude.py 產生）：
+錄完才發現不能用的試次（例如站太近、135° / 180° 手肘被放錯位置）記在獨立的小檔，
+load_trials() 讀取時把它們標成 discarded=1（並加 excluded=1 欄）。
+原始試次 CSV 不改，刪掉排除紀錄就能還原；tools/reprocess.py 重算時也不會被蓋掉。
+
 視窗標記規則
 ------------
 視窗涵蓋的所有幀（timestamp ∈ [end - window_ms, end]）都屬於「同一個未作廢試次」
@@ -58,6 +63,8 @@ TRIAL_COLUMNS = [
     "hold_end_ms", "discarded", "hold_frames", "measured_angle_mean",
 ]
 
+EXCLUDED_COLUMNS = ["trial_id", "target", "reason"]
+
 # 視窗資料集的中繼欄位（特徵欄位接在後面，順序 = WINDOW_FEATURE_NAMES）
 WINDOW_META = ["subject", "source", "timestamp_ms", "trial_id", "target",
                "phase", "behavior", "label", "valid_window", "hold_start_ms", "transition"]
@@ -90,9 +97,47 @@ def load_frames(path) -> pd.DataFrame:
     return df
 
 
-def load_trials(path) -> pd.DataFrame:
+def session_stem(path) -> str:
+    """S1_20261207_164300_frames.csv / _trials.orig.csv / _video.mp4 → S1_20261207_164300"""
+    name = Path(path).name
+    for suffix in ("_frames", "_trials", "_video", "_excluded"):
+        if suffix in name:
+            return name[:name.rindex(suffix)]
+    return Path(path).stem
+
+
+def excluded_path(path) -> Path:
+    """session 的事後排除紀錄檔路徑（與 frames / trials 同資料夾）。"""
+    return Path(path).with_name(f"{session_stem(path)}_excluded.csv")
+
+
+def load_excluded(path) -> pd.DataFrame:
+    p = excluded_path(path)
+    if not p.is_file():
+        return pd.DataFrame(columns=EXCLUDED_COLUMNS)
+    df = pd.read_csv(p, encoding="utf-8-sig")
+    df["trial_id"] = df["trial_id"].astype(int)
+    df["reason"] = df["reason"].fillna("").astype(str)
+    return df
+
+
+def write_excluded(path, df: pd.DataFrame) -> Path:
+    p = excluded_path(path)
+    if df.empty:
+        p.unlink(missing_ok=True)
+    else:
+        df[EXCLUDED_COLUMNS].sort_values("trial_id").to_csv(p, index=False, encoding="utf-8-sig")
+    return p
+
+
+def load_trials(path, apply_excluded: bool = True) -> pd.DataFrame:
+    """讀試次 CSV；apply_excluded=True 時套用 *_excluded.csv（標成 discarded=1、excluded=1）。"""
     df = pd.read_csv(path, encoding="utf-8-sig", dtype={"subject": str})
     df["behavior"] = df["behavior"].fillna("").astype(str)
+    if apply_excluded:
+        ex = set(load_excluded(path)["trial_id"])
+        df["excluded"] = df["trial_id"].astype(int).isin(ex).astype(int)
+        df.loc[df["excluded"] == 1, "discarded"] = 1
     return df
 
 

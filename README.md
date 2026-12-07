@@ -214,6 +214,11 @@ python tools/spot_check.py
 #    舊檔沒有 video_frame 欄時用髖部高度自動對齊影片；對不上就停下來不寫檔
 python tools/reprocess.py
 
+# （選用）錄完才發現不能用的試次：事後排除，不改原始 CSV（另存 *_excluded.csv，可還原）
+python tools/exclude.py --subject S1 --labels left_135 left_180 right_135 right_180 --reason "站太近"
+python tools/exclude.py --list
+python tools/exclude.py --subject S1 --labels left_135 --restore
+
 # 3. 評估：規則法 / LR / RF / XGBoost，留一人交叉驗證，比較 500 與 1000ms 視窗
 python tools/train_eval.py --save-models
 

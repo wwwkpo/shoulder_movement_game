@@ -215,7 +215,8 @@ def reprocess_session(frames_path: Path, out_dir: Path | None = None) -> dict:
     src_frames = _orig_path(frames_path) if _orig_path(frames_path).is_file() else frames_path
     src_trials = _orig_path(trials_path) if _orig_path(trials_path).is_file() else trials_path
     frames = load_frames(src_frames).sort_values("timestamp_ms").reset_index(drop=True)
-    trials = load_trials(src_trials) if src_trials.is_file() else None
+    # 標記照原始試次 CSV（不套用 *_excluded.csv，排除紀錄另存、不寫進重算結果）
+    trials = load_trials(src_trials, apply_excluded=False) if src_trials.is_file() else None
 
     frame_dt = float(np.median(np.diff(frames["timestamp_ms"]))) if len(frames) > 1 else 33.0
     print(f"[{stem}] {len(frames)} 列，重跑影片姿勢偵測…")
