@@ -108,10 +108,10 @@ def run_viewer(args):
                 if landmarks is None:
                     status, ok = "No person detected", False
                 else:
-                    features, raw, missing = compute_frame_features(landmarks)
+                    features, raw, missing = compute_frame_features(landmarks, frame.shape[1::-1])
                     ui.draw_skeleton(frame, landmarks, config.VISIBILITY_THRESHOLD)
                     if missing:
-                        status, ok = "Step back / full body: " + ", ".join(missing[:4]), False
+                        status, ok = "Step back (shoulders-elbows-hips): " + ", ".join(missing[:4]), False
                     else:
                         status, ok = "OK", True
 
@@ -286,10 +286,10 @@ def run_classify(args):
                 features = raw = None
                 pose_status = "No person detected"
                 if landmarks is not None:
-                    features, raw, missing = compute_frame_features(landmarks)
+                    features, raw, missing = compute_frame_features(landmarks, frame.shape[1::-1])
                     ui.draw_skeleton(frame, landmarks, config.VISIBILITY_THRESHOLD)
                     if missing:
-                        pose_status = "Step back / full body"
+                        pose_status = "Step back (shoulders-elbows-hips)"
                     else:
                         pose_status = "OK"
 
@@ -490,9 +490,9 @@ def run_game(args):
                 features   = raw = None
                 pose_status = "No person detected"
                 if landmarks is not None:
-                    features, raw, missing = compute_frame_features(landmarks)
+                    features, raw, missing = compute_frame_features(landmarks, frame.shape[1::-1])
                     ui.draw_skeleton(frame, landmarks, config.VISIBILITY_THRESHOLD)
-                    pose_status = "Step back / full body" if missing else "OK"
+                    pose_status = "Step back (shoulders-elbows-hips)" if missing else "OK"
 
                 display = cv2.flip(frame, 1) if mirrored else frame
                 if features is not None:

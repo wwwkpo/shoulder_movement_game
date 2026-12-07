@@ -257,6 +257,24 @@ def test_std_ddof0():
     print("ok  std 使用 ddof=0（2 幀 [0,2] → std=1.0）")
 
 
+def test_nan_feature_skipped():
+    """選用特徵為 NaN 的幀：統計時略過；整個視窗都 NaN → 結果 NaN（不是 0）。"""
+    import math
+    win = SlidingWindow()
+    r = None
+    for i in range(30):
+        f = make_features(10.0)
+        f["L_elbow_angle"] = float("nan") if i % 2 else 170.0
+        f["R_elbow_angle"] = float("nan")
+        out = win.feed(i * 40, f)
+        r = out if out is not None else r
+    assert r is not None
+    assert r["L_elbow_angle_mean"] == 170.0 and r["L_elbow_angle_std"] == 0.0
+    assert math.isnan(r["R_elbow_angle_mean"]) and math.isnan(r["R_elbow_angle_delta"])
+    assert r["L_shoulder_angle_mean"] == 10.0
+    print("ok  NaN 特徵略過；全缺 → NaN")
+
+
 # ------------------------------------------------------------------ #
 
 if __name__ == "__main__":
@@ -270,4 +288,5 @@ if __name__ == "__main__":
     test_window_feature_names()
     test_reset_clears_buffer()
     test_std_ddof0()
+    test_nan_feature_skipped()
     print("全部通過")

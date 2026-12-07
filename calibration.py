@@ -64,7 +64,7 @@ class Calibrator:
             frame, ts = source.read()
             landmarks = estimator.detect(frame, ts)
             if landmarks is not None:
-                features, raw, missing = compute_frame_features(landmarks)
+                features, raw, missing = compute_frame_features(landmarks, frame.shape[1::-1])
             else:
                 features, raw = None, None
             msg, done = cal.feed(ts, features, raw)
@@ -127,7 +127,7 @@ class Calibrator:
         if n_total == 0 or n_valid / n_total < config.CALIBRATION_MIN_VALID_RATIO:
             self.failed = True
             return (
-                f"校正失敗：有效幀不足（{n_valid}/{n_total}），請確認全身入鏡後重試。",
+                f"校正失敗：有效幀不足（{n_valid}/{n_total}），請確認肩、手肘、髖部入鏡後重試。",
                 True,
             )
 
@@ -144,8 +144,10 @@ class Calibrator:
                 True,
             )
 
-        base_hip_ankle = float(np.median(
-            [f["hip_ankle_height"] for f in self._valid_features]
+        # 腳踝是選用關鍵點，可能全部是 NaN（腳踝不在畫面內）→ 基準也是 NaN，不影響判定
+        vals = [f["hip_ankle_height"] for f in self._valid_features]
+        base_hip_ankle = float("nan") if np.all(np.isnan(vals)) else float(np.nanmedian(
+            vals
         ))
 
         self.success = True

@@ -20,12 +20,20 @@
 - min：有效幀最小值
 - delta：視窗內「最後一個有效幀」- 「第一個有效幀」
 
+缺值（NaN）
+----------
+手腕、膝蓋、腳踝是選用關鍵點，看不到時相關特徵為 NaN（見 features.py）。
+統計量只用該特徵有值的幀計算；視窗內該特徵完全沒有值 → 五個統計量都是 NaN。
+（舊版填 0.0，會讓「肘角 = 0」被誤認成手彎到底。）
+
 特徵欄位共 13 × 5 = 65 維，欄位名格式 {feature}_{stat}，
 例如 L_shoulder_angle_mean。欄位順序固定於 WINDOW_FEATURE_NAMES。
 
 ML 訓練資料與規則法使用同一份 window_features，不得改動此格式。
 """
 from collections import deque
+
+import math
 
 import numpy as np
 
@@ -137,16 +145,16 @@ class SlidingWindow:
         for _, f in valid_frames:
             for feat in _FRAME_FEATURES:
                 val = f.get(feat)
-                if val is not None:
+                if val is not None and not math.isnan(val):
                     feature_values[feat].append(float(val))
 
         result = {}
         for feat in _FRAME_FEATURES:
             vals = feature_values[feat]
             if not vals:
-                # 該特徵所有有效幀都缺失（罕見，但要能處理）
+                # 該特徵在視窗內完全沒有值（例如手腕一直在畫面外）→ NaN
                 for stat in _STATS:
-                    result[f"{feat}_{stat}"] = 0.0
+                    result[f"{feat}_{stat}"] = float("nan")
             else:
                 stats = _compute_stats(vals)
                 for stat in _STATS:

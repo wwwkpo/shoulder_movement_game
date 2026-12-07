@@ -79,8 +79,13 @@ def make_model(method: str):
     if method == "lr":
         from sklearn.linear_model import LogisticRegression
         from sklearn.pipeline import make_pipeline
+        from sklearn.impute import SimpleImputer
         from sklearn.preprocessing import StandardScaler
-        return make_pipeline(StandardScaler(), LogisticRegression(max_iter=3000))
+        # 選用關鍵點（手腕 / 膝 / 腳踝）看不到時特徵是 NaN：LR 不能吃 NaN，先補中位數
+        # 並加「缺值指示欄」；RF / XGB / tree 可直接處理 NaN
+        return make_pipeline(
+            SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True),
+            StandardScaler(), LogisticRegression(max_iter=3000))
     if method == "rf":
         from sklearn.ensemble import RandomForestClassifier
         return RandomForestClassifier(n_estimators=300, min_samples_leaf=2,

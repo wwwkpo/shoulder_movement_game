@@ -107,11 +107,48 @@ def test_squat_lowers_hip():
 
 def test_low_visibility_rejected():
     lm = make_pose()
-    lm[L_ANKLE, 3] = 0.1
+    lm[L_ELBOW, 3] = 0.1
     f, raw, missing = compute_frame_features(lm)
-    assert f is None and raw is None and missing == ["L_ankle"], missing
-    print("ok  關鍵點看不到時不計算特徵，並回報缺哪個點")
+    assert f is None and raw is None and missing == ["L_elbow"], missing
+    print("ok  必要關鍵點看不到時不計算特徵，並回報缺哪個點")
 
+
+def test_optional_points_nan():
+    lm = make_pose()
+    lm[L_ANKLE, 3] = 0.1          # 腳踝看不到：膝角、髖到腳踝高度 → NaN
+    f, raw, missing = compute_frame_features(lm)
+    assert f is not None and missing == []
+    assert math.isnan(f["L_knee_angle"]) and math.isnan(f["hip_ankle_height"])
+    assert not math.isnan(f["R_knee_angle"])
+    assert not math.isnan(f["L_elbow_angle"])
+    print("ok  腳踝看不到：該幀仍有效，膝角 / 髖踝高度為 NaN")
+
+
+def test_wrist_out_of_frame():
+    lm = make_pose(l_arm=180)
+    lm[L_WRIST, 1] = -90          # 180° 舉手時手腕遠在畫面上緣外（超出容許量）
+    f, _, missing = compute_frame_features(lm, frame_size=(1280, 800))
+    assert f is not None and missing == []
+    assert math.isnan(f["L_elbow_angle"]) and math.isnan(f["L_wrist_dy"])
+    assert abs(f["L_shoulder_angle"] - 180) < 1, f["L_shoulder_angle"]
+    # 不給 frame_size 時不檢查出畫面
+    f2, _, _ = compute_frame_features(lm)
+    assert not math.isnan(f2["L_elbow_angle"])
+    print("ok  手腕出畫面：肩角照算，肘角 / 手腕位置為 NaN")
+
+
+def test_elbow_out_of_frame_tolerance():
+    # make_pose 肩寬 100px，容許量 0.5 × 肩寬 = 50px
+    lm = make_pose(l_arm=180)
+    lm[L_ELBOW, 1] = -20          # 180° 時手肘略超出上緣：仍有效，肩角照算
+    f, _, missing = compute_frame_features(lm, frame_size=(1280, 800))
+    assert f is not None and missing == [], missing
+    assert f["L_shoulder_angle"] > 170, f["L_shoulder_angle"]
+    lm = make_pose()
+    lm[R_ELBOW, 0] = -80          # 超出容許量 → 位置不可信，該幀無效
+    f, _, missing = compute_frame_features(lm, frame_size=(1280, 800))
+    assert f is None and missing == ["R_elbow"], missing
+    print("ok  手肘略出畫面仍有效；超出容許量才無效")
 
 if __name__ == "__main__":
     test_shoulder_angles()
@@ -119,4 +156,7 @@ if __name__ == "__main__":
     test_mirror_invariant()
     test_squat_lowers_hip()
     test_low_visibility_rejected()
+    test_optional_points_nan()
+    test_wrist_out_of_frame()
+    test_elbow_out_of_frame_tolerance()
     print("全部通過")

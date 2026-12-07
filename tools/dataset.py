@@ -97,14 +97,13 @@ def load_trials(path) -> pd.DataFrame:
 # 切視窗
 
 def _frame_feature_dict(row) -> dict | None:
+    """valid=0 → None（整幀無效）；valid=1 時個別特徵可以是 NaN（選用關鍵點看不到）。"""
     if not int(row["valid"]):
         return None
     out = {}
     for f in FRAME_FEATURES:
         v = row[f]
-        if v is None or (isinstance(v, float) and np.isnan(v)):
-            return None
-        out[f] = float(v)
+        out[f] = float("nan") if v is None or v == "" else float(v)
     return out
 
 

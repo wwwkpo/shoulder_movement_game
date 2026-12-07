@@ -288,9 +288,9 @@ def run(args):
                 features = raw = None
                 pose_status = "No person detected"
                 if landmarks is not None:
-                    features, raw, missing = compute_frame_features(landmarks)
+                    features, raw, missing = compute_frame_features(landmarks, frame.shape[1::-1])
                     ui.draw_skeleton(frame, landmarks, config.VISIBILITY_THRESHOLD)
-                    pose_status = "Step back / full body" if missing else "OK"
+                    pose_status = "Step back (shoulders-elbows-hips)" if missing else "OK"
 
                 display = cv2.flip(frame, 1) if mirrored else frame
                 if features is not None:
@@ -307,7 +307,7 @@ def run(args):
                     # ---- 取景檢查 ----
                     if landmarks is None:
                         framing_ok_since = None
-                        msgs = ["偵測不到人：請站到鏡頭前，全身入鏡"]
+                        msgs = ["偵測不到人：請站到鏡頭前（上半身到髖部入鏡）"]
                     else:
                         res = check_framing(landmarks, w, h)
                         draw_framing_guide(display, res, mirrored)
@@ -361,7 +361,12 @@ def run(args):
                         calib.update_base_hip(raw["hip_y_px"], dt)
 
                     info = schedule.update(ts, feat_ext)
-                    oof = out_of_frame(landmarks, w, h) if landmarks is not None else []
+                    # CSV 記錄所有出畫面的點（含選用點、不含容許量，供分析）；
+                    # 紅字只在必要點超出容許量（該幀無效）時出現
+                    oof = (out_of_frame(landmarks, w, h, include_optional=True)
+                           if landmarks is not None else [])
+                    oof_bad = (out_of_frame(landmarks, w, h, tolerant=True)
+                               if landmarks is not None else [])
                     row = {"subject": args.subject, "timestamp_ms": ts,
                            "trial_id": info["trial_id"], "target": info["target"],
                            "phase": info["phase"], "behavior": info["behavior"],
@@ -374,8 +379,8 @@ def run(args):
                     if info["phase"] != "done":
                         writer.write(row)
                     _draw(display, info, landmarks, mirrored, pose_status, fps)
-                    if oof and info["phase"] in ("hold", "none"):
-                        ui.put_text_pil(display, f"出畫面：{'、'.join(oof[:3])}（往後退；這次可按 x 重錄）",
+                    if oof_bad and info["phase"] in ("hold", "none"):
+                        ui.put_text_pil(display, f"出畫面：{'、'.join(oof_bad[:3])}（往後退；這次可按 x 重錄）",
                                         (w // 2, 110), ui.RED, 30, center=True)
 
             if display is not None:

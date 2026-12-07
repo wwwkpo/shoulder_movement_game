@@ -23,6 +23,8 @@ MIN_TRACKING_CONFIDENCE = 0.5
 VISIBILITY_THRESHOLD = 0.5
 # 腳踝專用門檻（筆電鏡頭俯角導致腳踝 confidence 偏低，單獨放寬）
 ANKLE_VISIBILITY_THRESHOLD = 0.2
+# 關鍵點超出畫面邊緣在「此值 × 肩寬」以內仍採用 MediaPipe 外插的位置（略出畫面通常還準）
+OUT_OF_FRAME_TOLERANCE = 0.5
 # 肩寬（像素）小於此值視為偵測異常，避免除以極小值
 MIN_SHOULDER_WIDTH_PX = 20
 
@@ -133,5 +135,6 @@ TRANSITION_NONE_SHARE = 0.5
 # ---------- 取景檢查（錄製前，framing.py） ----------
 # S1 第一次錄製時人站太近：舉手出畫面上緣、腳踝與蹲下的膝蓋出畫面下緣，135°/180°/蹲下資料幾乎全壞
 FRAMING_MARGIN = 0.02          # 畫面四邊保留的邊界（佔寬 / 高的比例）
-FRAMING_HEADROOM_RATIO = 1.1   # 肩膀上方需留「手臂長 × 此倍數」的空間（180° 側舉不出畫面）
+FRAMING_HEADROOM_RATIO = 1.1   # 肩膀上方需留「上臂長 × 此倍數」的空間（180° 側舉時手肘不出畫面）
+FRAMING_SQUAT_DROP_SW = 1.5    # 髖部下方需留「肩寬 × 此倍數」的空間（蹲下時髖部不出畫面）
 FRAMING_OK_MS = 1500           # 取景連續合格這麼久才開始校正

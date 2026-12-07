@@ -266,6 +266,18 @@ def test_both_arms_truly_raised_none():
     print("ok  左手 180°＋右手真正舉起（50°）→ none")
 
 
+def test_wrist_hidden_skips_elbow_check():
+    """手腕出畫面（肘角 NaN）：只看肩角，仍判 left_180；explain 顯示 n/a。"""
+    wf = build_window_features(l_arm=180.0)
+    wf = {**wf, "L_elbow_angle_mean": float("nan")}
+    assert classify(wf) == "left_180"
+    assert "wrist hidden" in "\n".join(RuleClassifier().explain(wf))
+    # 肘角有值且彎曲時仍要拒絕
+    wf_bent = {**wf, "L_elbow_angle_mean": 90.0}
+    assert classify(wf_bent) != "left_180"
+    print("ok  手腕看不到 → 跳過手肘打直檢查")
+
+
 # ------------------------------------------------------------------ #
 
 if __name__ == "__main__":
@@ -280,4 +292,5 @@ if __name__ == "__main__":
     test_explain_format()
     test_body_tilt_left_180()
     test_both_arms_truly_raised_none()
+    test_wrist_hidden_skips_elbow_check()
     print("全部通過")
