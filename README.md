@@ -6,6 +6,7 @@
 ---
 
 > 完整操作步驟（安裝、玩遊戲、錄資料、檢查、訓練、常見問題）見 [docs/OPERATION_GUIDE.md](docs/OPERATION_GUIDE.md)。
+> 機器學習階段結果（規則法 baseline vs ML vs 混合）見 [docs/ML_RESULTS.md](docs/ML_RESULTS.md)。
 
 ## 環境需求
 
@@ -229,6 +230,10 @@ python tools/train_eval.py --transition-none
 
 # 4. 遊戲改用 ML 模型（視窗長度自動跟著模型）
 python main.py --mode game --classifier ml --model models/ml_rf_500.joblib
+
+# 規則法 + ML 混合（候選；預設仍是規則法，比較結果見 docs/ML_RESULTS.md）
+python tools/train_eval.py --hybrid --save-models
+python main.py --mode game --classifier hybrid
 ```
 
 - 影片（`--save-video`）以校正時實測的 FPS 寫入，播放速度正確；`frames.csv` 的 `video_frame` 欄對應影片幀編號，`out_of_frame` 欄記錄出畫面的關節。影片常超過 GitHub 100MB 上限，不要 commit。

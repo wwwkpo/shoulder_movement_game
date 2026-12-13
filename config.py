@@ -107,7 +107,7 @@ BASELINE_UPDATE_MAX_STD = 0.05    # 視窗內 hip_rise std 超過此值 → 不�
 BASELINE_UPDATE_MAX_OFFSET = 0.3  # 視窗 hip_rise_mean 絕對值超過此值 → 不更新（蹲下/跳躍）
 
 # ---------- 分類器切換（預留給 M6 ML 分類器） ----------
-CLASSIFIER = "rule"          # "rule" | "ml"
+CLASSIFIER = "rule"          # "rule" | "ml" | "hybrid"
 
 # ---------- 資料錄製（M6，tools/record.py） ----------
 DATA_DIR = BASE_DIR / "data"           # 錄製資料根目錄（raw/ 底下放逐幀 CSV）
@@ -130,6 +130,14 @@ RECORD_NONE_SCRIPT = [
 # --classifier ml 時預設載入的模型檔（由 tools/train_eval.py --save-models 產生）
 ML_MODEL_PATH = BASE_DIR / "models" / "ml_rf_500.joblib"
 ML_RANDOM_STATE = 42                   # 模型隨機種子（讓結果可重現）
+
+# ---------- 混合判斷（classifiers/hybrid.py，--classifier hybrid） ----------
+# 策略由 tools/train_eval.py 的留一人交叉驗證比較選定（見 docs/ML_RESULTS.md）：
+# S1–S3 上 conf（XGBoost，500ms）是三種混合中各項最好的；CLASSIFIER 預設仍是 rule，
+# 等第 4 位受試者或實際試玩確認後再切換
+HYBRID_STRATEGY = "conf"               # "conf" | "veto" | "gate"
+HYBRID_CONF = 0.6                      # conf 策略：ML 機率低於此值時退回規則法
+HYBRID_MODEL_PATH = BASE_DIR / "models" / "ml_xgb_500.joblib"   # 混合用的基底 ML 模型
 # 過渡視窗（舉手途中 prep、放下 rest）當 none 訓練時，prep 視窗需在保持開始前至少這麼久結束，
 # 避免把「已經舉到位、只是還沒進入保持」的視窗標成 none
 TRANSITION_MARGIN_MS = 300

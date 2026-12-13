@@ -106,6 +106,7 @@ python main.py --mode game
 |---|---|
 | 記錄結果到 `outputs/`（指定玩家代號） | `python main.py --mode game --log --player A` |
 | 改用機器學習模型判定 | `python main.py --mode game --classifier ml --model models/ml_rf_500.joblib` |
+| 規則法 + ML 混合判定（候選，見 docs/ML_RESULTS.md） | `python main.py --mode game --classifier hybrid` |
 | 即時分類（除錯，看每個視窗判成什麼） | `python main.py --mode classify` |
 | 只看骨架 | `python main.py --mode viewer` |
 | 用影片代替鏡頭 | `python main.py --mode game --video 影片.mp4` |
@@ -255,6 +256,7 @@ python tools/train_eval.py --save-models
 | 只跑某些方法 | `python tools/train_eval.py --methods rule rf` |
 | 只跑某個視窗長度 | `python tools/train_eval.py --window-ms 500` |
 | 過渡實驗（舉手 / 放下途中當 none 訓練） | `python tools/train_eval.py --transition-none` |
+| 混合策略比較（規則法 + ML，含相對 baseline 差值與判錯歸因） | `python tools/train_eval.py --hybrid --save-models` |
 
 - 機器學習的留一人交叉驗證**至少需要 2 位受試者**（只有 1 位時可先跑 `--methods rule`）
 - 結果在 `outputs/eval_時間/`：`report.md`（含成功標準檢查）、`summary.csv`、混淆矩陣、各類別 F1、特徵重要度

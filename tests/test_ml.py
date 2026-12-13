@@ -287,6 +287,21 @@ class TestDatasetAndModels(unittest.TestCase):
             self.assertTrue((out / name).is_file(), name)
 
 
+    def test_hybrid_run(self):
+        out = Path(self.tmp.name) / "eval_hyb"
+        summary = train_eval.run(self.raw, [500], ["rf"], out, hybrid=True, hybrid_base="rf")
+        self.assertEqual(set(summary["method"]),
+                         {"rule", "rf", "hyb_conf", "hyb_veto", "hyb_gate"})
+        rf = summary[summary["method"] == "rf"].iloc[0]
+        for m in ("hyb_conf", "hyb_veto", "hyb_gate"):
+            self.assertEqual(summary[summary["method"] == m].iloc[0]["n_windows"], rf["n_windows"])
+        for name in ["baseline_delta.csv", "rescue_500.csv", "per_class_delta_500.csv"]:
+            self.assertTrue((out / name).is_file(), name)
+        report = (out / "report.md").read_text(encoding="utf-8")
+        self.assertIn("相對規則法", report)
+        self.assertIn("正式方法選擇", report)
+
+
 class TestMetrics(unittest.TestCase):
 
     def test_adjacent(self):

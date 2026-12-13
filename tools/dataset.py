@@ -221,6 +221,13 @@ def build_dataset(data_dir, window_ms: int, stride_ms: int | None = None) -> pd.
     parts = []
     for fp, tp in find_sessions(data_dir):
         frames = load_frames(fp)
+        file_subj = fp.name.split("_", 1)[0]
+        ids = set(frames["subject"].astype(str)) if "subject" in frames.columns else set()
+        if ids and ids != {file_subj}:
+            # 錄製時檔名和內容用同一個 --subject；不一致代表事後改了檔名
+            # （S3_20261210_011454 曾經內容寫 S2，留一人交叉驗證就會把兩人當成同一人）
+            print(f"  警告：{fp.name} 檔名是 {file_subj}，內容 subject 欄卻是 {sorted(ids)}；"
+                  "以內容為準。若檔名才對，請修正 subject 欄後重跑")
         discarded = set()
         if tp is not None:
             trials = load_trials(tp)

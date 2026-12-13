@@ -8,6 +8,7 @@
     python main.py --video assets/xx.mp4 # 用影片檔（可重複測試）
     python main.py --mode classify --log # 輸出視窗特徵 + 逐幀特徵 CSV 到 outputs/
     python main.py --mode game --classifier ml [--model models/ml_rf_500.joblib]  # M6 改用 ML 分類器
+    python main.py --mode game --classifier hybrid    # 規則法 + ML 混合（config.HYBRID_STRATEGY）
 
 按鍵（所有模式）：
     q / Esc  離開
@@ -54,8 +55,8 @@ def parse_args():
     parser.add_argument("--video", help="影片檔路徑；不給就用 Webcam")
     parser.add_argument("--log", action="store_true", help="輸出特徵 CSV 到 outputs/")
     parser.add_argument("--player", default="", help="玩家代號，記錄在 game_results CSV（game 模式）")
-    parser.add_argument("--classifier", choices=["rule", "ml"], default=config.CLASSIFIER,
-                        help="分類器：rule=規則法；ml=機器學習模型（預設讀 config.CLASSIFIER）")
+    parser.add_argument("--classifier", choices=["rule", "ml", "hybrid"], default=config.CLASSIFIER,
+                        help="分類器：rule=規則法；ml=機器學習模型；hybrid=規則法+ML 混合（預設讀 config.CLASSIFIER）")
     parser.add_argument("--model", default=None,
                         help="ML 模型檔（.joblib）；不給就用 config.ML_MODEL_PATH")
     return parser.parse_args()
