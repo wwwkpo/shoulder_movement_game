@@ -130,7 +130,7 @@ BASELINE_UPDATE_MAX_STD = 0.05    # 視窗內 hip_rise std 超過此值 → 不�
 BASELINE_UPDATE_MAX_OFFSET = 0.3  # 視窗 hip_rise_mean 絕對值超過此值 → 不更新（蹲下/跳躍）
 
 # ---------- 分類器切換（預留給 M6 ML 分類器） ----------
-CLASSIFIER = "rule"          # "rule"（最終：規則法 v2，S4 盲測定案）| "ml" | "hybrid"
+CLASSIFIER = "rule"          # "rule"（最終：規則法 v2.1；v2 由 S4 盲測定案，S1 試玩後小修）| "ml" | "hybrid"
 
 # ---------- 資料錄製（M6，tools/record.py） ----------
 DATA_DIR = BASE_DIR / "data"           # 錄製資料根目錄（raw/ 底下放逐幀 CSV）
