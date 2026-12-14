@@ -106,7 +106,7 @@ python main.py --mode game
 |---|---|
 | 記錄結果到 `outputs/`（指定玩家代號） | `python main.py --mode game --log --player A` |
 | 改用機器學習模型判定 | `python main.py --mode game --classifier ml --model models/ml_rf_500.joblib` |
-| 規則法 + ML 混合判定（候選，見 docs/ML_RESULTS.md） | `python main.py --mode game --classifier hybrid` |
+| 規則法 + ML 混合判定（選用；最終演算法是規則法 v2，見 docs/ALGORITHM_HISTORY.md） | `python main.py --mode game --classifier hybrid` |
 | 即時分類（除錯，看每個視窗判成什麼） | `python main.py --mode classify` |
 | 只看骨架 | `python main.py --mode viewer` |
 | 用影片代替鏡頭 | `python main.py --mode game --video 影片.mp4` |

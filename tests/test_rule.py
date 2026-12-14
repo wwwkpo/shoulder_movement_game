@@ -289,8 +289,9 @@ def test_squat_shoulder_fallback():
     assert any("shoulder_rise" in line for line in RuleClassifier().explain(wf))
     assert classify({**wf, "shoulder_rise_mean": -0.1}) == "none"     # 只是站太近
     assert classify({**wf, "shoulder_rise_mean": nan}) == "none"
-    # 髖部看得到且沒蹲：肩膀下降（例如彎腰）不算蹲下
-    assert classify({**base, "hip_rise_mean": 0.0, "shoulder_rise_mean": -0.8}) == "none"
+    # v1（只看髖部）：髖部看得到且沒降 → 肩膀下降不算蹲下
+    v1 = RuleClassifier(config.RULE_V1)
+    assert v1.predict({**base, "hip_rise_mean": 0.0, "shoulder_rise_mean": -0.8})[0] == "none"
     # 手肘也看不到（肩角 NaN）時一樣判蹲下，不會因為手臂特徵 NaN 出錯
     wf_noarm = {**wf, **{f"{s}_shoulder_angle_{st}": nan for s in "LR"
                          for st in ("mean", "std", "max", "min", "delta")}}
@@ -298,6 +299,35 @@ def test_squat_shoulder_fallback():
     assert classify({**wf_noarm, "shoulder_rise_mean": 0.0}) == "none"
     RuleClassifier().explain(wf_noarm)
     print("ok  髖部看不到 → 用 shoulder_rise 判斷蹲下（手肘也看不到時亦然）")
+
+def test_rule_v2_squat_and_elbow():
+    """v2：蹲下看肩膀（髖部漂移不誤觸、蹲得淺也抓得到）；手肘門檻 140 → 110。v1 快照不受影響。"""
+    base = build_window_features()
+    v1 = RuleClassifier(config.RULE_V1)
+    v2 = RuleClassifier()
+    assert config.SQUAT_MODE == "shoulder" and config.ELBOW_STRAIGHT_MIN == 110
+    # S2 型：蹲得淺，髖部只降 −0.24、肩膀降 −0.55 → v1 漏判、v2 判 squat
+    shallow = {**base, "hip_rise_mean": -0.24, "shoulder_rise_mean": -0.55}
+    assert v1.predict(shallow)[0] == "none" and v2.predict(shallow)[0] == "squat"
+    # S3 型：髖部基準漂移（−0.45）但肩膀沒降 → v1 誤觸 squat、v2 不會
+    drift = {**base, "hip_rise_mean": -0.45, "shoulder_rise_mean": -0.05}
+    assert v1.predict(drift)[0] == "squat" and v2.predict(drift)[0] == "none"
+    # 肩膀基準量不到時 v2 退回看髖部
+    assert v2.predict({**base, "hip_rise_mean": -0.7, "shoulder_rise_mean": float("nan")})[0] == "squat"
+    # 手肘略彎 120°（135° 等級）：v1 不算打直、v2 算
+    wf135 = {**build_window_features(l_arm=135.0), "L_elbow_angle_mean": 120.0}
+    assert v1.predict(wf135)[0] != "left_135" and v2.predict(wf135)[0] == "left_135"
+    # 其他蹲下模式
+    both = RuleClassifier({"SQUAT_MODE": "both"})
+    either = RuleClassifier({"SQUAT_MODE": "either"})
+    assert both.predict(drift)[0] == "none" and either.predict(drift)[0] == "squat"
+    try:
+        RuleClassifier({"NOPE": 1})
+        raise AssertionError("未知門檻應報錯")
+    except ValueError:
+        pass
+    print("ok  rule v2：蹲下看肩膀、手肘 110°；RULE_V1 重現舊版")
+
 
 def test_elbow_check_skipped_at_180():
     """肩角達 180° 等級時不檢查手肘（手腕被放錯位置）；135° 以下仍檢查。"""
@@ -341,4 +371,5 @@ if __name__ == "__main__":
     test_squat_shoulder_fallback()
     test_elbow_check_skipped_at_180()
     test_jump_shoulder()
+    test_rule_v2_squat_and_elbow()
     print("全部通過")

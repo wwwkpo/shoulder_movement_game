@@ -302,6 +302,28 @@ class TestDatasetAndModels(unittest.TestCase):
         self.assertIn("正式方法選擇", report)
 
 
+    def test_exclude_and_holdout(self):
+        df = dataset.build_dataset(self.raw, 500, exclude_subjects=["S3"])
+        self.assertEqual(set(df["subject"]), {"S1", "S2"})
+        out = Path(self.tmp.name) / "eval_holdout"
+        summary = train_eval.run(self.raw, [500], ["rule_v1", "rule", "rf", "hyb_conf_v1"], out,
+                                 baseline="rule_v1", holdout=["S3"])
+        self.assertEqual(set(summary["method"]), {"rule_v1", "rule", "rf", "hyb_conf_v1"})
+        ps = pd.read_csv(out / "per_subject_500.csv", index_col=0)
+        self.assertEqual(len(ps), 1)
+        self.assertTrue(ps.index[0].startswith("S3"))
+        # 只測 S3：視窗數 = S3 的有標記視窗
+        n_s3 = int((dataset.labeled(self.df)["subject"] == "S3").sum())
+        self.assertEqual(int(summary.iloc[0]["n_windows"]), n_s3)
+        # 試次只算 S3：試次數 = S3 的動作試次數（S1、S2 沒有預測，不能算成漏判）
+        loso = train_eval.run(self.raw, [500], ["rule"], Path(self.tmp.name) / "eval_loso_rule")
+        self.assertLess(int(summary.iloc[0]["n_trials"]), int(loso.iloc[0]["n_trials"]))
+        self.assertGreater(summary[summary["method"] == "rule"].iloc[0]["trial_hit_rate"], 0)
+        # 盲測模型只用 S1、S2 訓練
+        train = train_eval.training_set(self.df, "rf", exclude_subject="S3")
+        self.assertNotIn("S3", set(train["subject"]))
+
+
 class TestMetrics(unittest.TestCase):
 
     def test_adjacent(self):

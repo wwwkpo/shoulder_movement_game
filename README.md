@@ -6,7 +6,7 @@
 ---
 
 > 完整操作步驟（安裝、玩遊戲、錄資料、檢查、訓練、常見問題）見 [docs/OPERATION_GUIDE.md](docs/OPERATION_GUIDE.md)。
-> 機器學習階段結果（規則法 baseline vs ML vs 混合）見 [docs/ML_RESULTS.md](docs/ML_RESULTS.md)。
+> 最終演算法（規則法 v2，S4 盲測定案）與完整的演算法變動過程見 [docs/ALGORITHM_HISTORY.md](docs/ALGORITHM_HISTORY.md)。
 
 ## 環境需求
 
@@ -231,7 +231,7 @@ python tools/train_eval.py --transition-none
 # 4. 遊戲改用 ML 模型（視窗長度自動跟著模型）
 python main.py --mode game --classifier ml --model models/ml_rf_500.joblib
 
-# 規則法 + ML 混合（候選；預設仍是規則法，比較結果見 docs/ML_RESULTS.md）
+# 規則法 + ML 混合（選用；最終演算法是規則法 v2，見 docs/ALGORITHM_HISTORY.md）
 python tools/train_eval.py --hybrid --save-models
 python main.py --mode game --classifier hybrid
 ```

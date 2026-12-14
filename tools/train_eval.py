@@ -55,7 +55,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import config  # noqa: E402
 from classifiers.hybrid import combine  # noqa: E402
 from classifiers.ml import save_bundle  # noqa: E402
-from classifiers.rule import RuleClassifier, _angle_grade, _elbow_ok, _jump, _squat  # noqa: E402
+from classifiers.rule import RuleClassifier, _angle_grade, _elbow_ok, _jump, _p, _squat  # noqa: E402
 from game import GAME_LABELS  # noqa: E402
 from judge import Judge  # noqa: E402
 from tools.dataset import build_dataset, labeled, transitions  # noqa: E402
@@ -67,10 +67,30 @@ TR_SUFFIX = "_tr"   # 過渡實驗變體：rf_tr = RF + 過渡視窗當 none 訓
 HYB_PREFIX = "hyb_"  # 混合策略：hyb_gate = 規則法 + HYBRID_BASE 以 gate 策略組合
 HYBRID_METHODS = ["hyb_conf", "hyb_veto", "hyb_gate"]
 HYBRID_BASE = "xgb"  # run(hybrid_base=...) 會改寫
+V1_SUFFIX = "_v1"    # 規則法 v1：rule_v1、hyb_conf_v1（混合時規則部分用 v1）
+BASELINE = "rule"    # 差值表 / 歸因 / 選擇標準的比較對象；run(baseline=...) 會改寫
 
 
 def is_hybrid(method: str) -> bool:
     return method.startswith(HYB_PREFIX)
+
+
+def is_rule(method: str) -> bool:
+    return method in ("rule", "rule" + V1_SUFFIX)
+
+
+def rule_overrides(method: str) -> dict | None:
+    """規則法（或混合中的規則部分）要用的門檻：_v1 → config.RULE_V1，否則目前 config。"""
+    return dict(config.RULE_V1) if method.endswith(V1_SUFFIX) else None
+
+
+def rule_method_of(method: str) -> str:
+    return "rule" + V1_SUFFIX if method.endswith(V1_SUFFIX) else "rule"
+
+
+def hybrid_strategy(method: str) -> str:
+    st = method[len(HYB_PREFIX):]
+    return st[:-len(V1_SUFFIX)] if st.endswith(V1_SUFFIX) else st
 
 
 def train_method(method: str) -> str:
@@ -181,13 +201,13 @@ def predict_df(method: str, bundle: dict | None, df: pd.DataFrame) -> tuple[np.n
     """對 df 每列（需為有效視窗）預測，回傳 (labels, probs)。"""
     if len(df) == 0:
         return np.array([], dtype=object), np.array([])
-    if method == "rule":
-        rule = RuleClassifier()
+    if is_rule(method):
+        rule = RuleClassifier(rule_overrides(method))
         out = [rule.predict(r) for r in df[WINDOW_FEATURE_NAMES].to_dict("records")]
         return np.array([o[0] for o in out], dtype=object), np.array([o[1] for o in out])
     if is_hybrid(method):
-        strategy = method[len(HYB_PREFIX):]
-        rl, _ = predict_df("rule", None, df)
+        strategy = hybrid_strategy(method)
+        rl, _ = predict_df(rule_method_of(method), None, df)
         ml, mp = predict_df(train_method(method), bundle, df)
         out = [combine(strategy, a, b, c, wf) for a, b, c, wf in
                zip(rl, ml, mp, df[WINDOW_FEATURE_NAMES].to_dict("records"))]
@@ -205,9 +225,9 @@ def inference_ms(method: str, bundle: dict | None, df: pd.DataFrame, n: int = 20
         return float("nan")
     times = []
     if is_hybrid(method):
-        rule = RuleClassifier()
+        rule = RuleClassifier(rule_overrides(method))
         X = rows.to_numpy(dtype=float)
-        strategy = method[len(HYB_PREFIX):]
+        strategy = hybrid_strategy(method)
         classes = bundle["classes"]
         for i, r in enumerate(rows.to_dict("records")):
             t0 = time.perf_counter()
@@ -216,8 +236,8 @@ def inference_ms(method: str, bundle: dict | None, df: pd.DataFrame, n: int = 20
             k = int(np.argmax(pr))
             combine(strategy, rl, classes[k], float(pr[k]), r)
             times.append(time.perf_counter() - t0)
-    elif method == "rule":
-        rule = RuleClassifier()
+    elif is_rule(method):
+        rule = RuleClassifier(rule_overrides(method))
         for r in rows.to_dict("records"):
             t0 = time.perf_counter()
             rule.predict(r)
@@ -268,7 +288,7 @@ def window_metrics(y_true, y_pred) -> dict:
     }
 
 
-def rule_failure_reason(wf: dict, true_label: str, rule_pred: str) -> str:
+def rule_failure_reason(wf: dict, true_label: str, rule_pred: str, p: dict | None = None) -> str:
     """規則法把 true_label 判成 rule_pred（判錯）時，是哪個條件沒過。
 
     依 classifiers/rule.py 的判斷順序重現（jump → squat → 手臂），用 config 的門檻，
@@ -292,9 +312,9 @@ def rule_failure_reason(wf: dict, true_label: str, rule_pred: str) -> str:
             return "蹲下→誤觸跳躍"
         return "蹲下門檻未達"
     # 手臂類別
-    if _jump(wf)[0]:
+    if _jump(wf, p)[0]:
         return "誤觸跳躍"
-    if _squat(wf)[0]:
+    if _squat(wf, p)[0]:
         return "誤觸蹲下"
     side = "L" if true_label.startswith("left_") else "R"
     other = "R" if side == "L" else "L"
@@ -303,27 +323,27 @@ def rule_failure_reason(wf: dict, true_label: str, rule_pred: str) -> str:
     std = wf.get(f"{side}_shoulder_angle_std", nan)
     if ang is None or math.isnan(ang):
         return "肩角量不到(手肘出畫面)"
-    if ang < config.ARM_RAISED_MIN:
+    if ang < _p(p, "ARM_RAISED_MIN"):
         return "肩角未達舉起門檻"
-    if not _elbow_ok(elb, ang):
+    if not _elbow_ok(elb, ang, p):
         return "手肘未打直"
-    if math.isnan(std) or std > config.ARM_STABLE_STD:
+    if math.isnan(std) or std > _p(p, "ARM_STABLE_STD"):
         return "肩角不穩(std)"
     o_ang = wf.get(f"{other}_shoulder_angle_mean", nan)
     o_elb = wf.get(f"{other}_elbow_angle_mean", nan)
     o_std = wf.get(f"{other}_shoulder_angle_std", nan)
-    if (not math.isnan(o_ang) and o_ang >= config.OTHER_ARM_RAISED_MIN
-            and _elbow_ok(o_elb, o_ang) and o_std <= config.ARM_STABLE_STD):
+    if (not math.isnan(o_ang) and o_ang >= _p(p, "OTHER_ARM_RAISED_MIN")
+            and _elbow_ok(o_elb, o_ang, p) and o_std <= _p(p, "ARM_STABLE_STD")):
         return "另一手也算舉起"
     if rule_pred.startswith(("left_", "right_")) and rule_pred.split("_")[0] != true_label.split("_")[0]:
         return "判成另一手"
-    grade = _angle_grade(ang)
+    grade = _angle_grade(ang, p)
     if f"_{grade}" != "_" + true_label.split("_")[1]:
         return "角度跨等級"
     return "其他"
 
 
-def rescue_table(lab: pd.DataFrame, rule_pred, preds: dict) -> pd.DataFrame:
+def rescue_table(lab: pd.DataFrame, rule_pred, preds: dict, p: dict | None = None) -> pd.DataFrame:
     """規則法判錯的視窗，依原因 × 真實類別統計，每個方法救回多少。
 
     lab：與 rule_pred / preds[m] 同順序的有標記視窗；preds：{method: y_pred}。
@@ -336,7 +356,7 @@ def rescue_table(lab: pd.DataFrame, rule_pred, preds: dict) -> pd.DataFrame:
     reasons = np.array([""] * len(lab), dtype=object)
     recs = lab[WINDOW_FEATURE_NAMES].to_dict("records")
     for i in np.where(wrong)[0]:
-        reasons[i] = rule_failure_reason(recs[i], y[i], rule_pred[i])
+        reasons[i] = rule_failure_reason(recs[i], y[i], rule_pred[i], p)
     rows = []
     for (lbl, rsn), idx in pd.Series(range(len(lab)))[wrong].groupby(
             [y[wrong], reasons[wrong]]).groups.items():
@@ -367,8 +387,8 @@ def select_method(summary: pd.DataFrame) -> pd.Series | None:
     其中取 trial_hit_rate 最高，同分取 macro_f1 較高。都不合格回傳 None。
     """
     cands = []
-    for _, r in summary[summary["method"] != "rule"].iterrows():
-        b = summary[(summary["method"] == "rule") & (summary["window_ms"] == r["window_ms"])]
+    for _, r in summary[summary["method"] != BASELINE].iterrows():
+        b = summary[(summary["method"] == BASELINE) & (summary["window_ms"] == r["window_ms"])]
         if b.empty:
             continue
         b = b.iloc[0]
@@ -433,12 +453,22 @@ def simulate_trials(windows: pd.DataFrame, preds: np.ndarray, probs: np.ndarray)
 # ------------------------------------------------------------------ #
 # 交叉驗證
 
-def evaluate(df_all: pd.DataFrame, methods: list[str], window_ms: int, stride_ms: int) -> dict:
-    """LOSO：回傳 {method: {"y_true","y_pred","per_subject","trial","infer_ms"}}。"""
+def evaluate(df_all: pd.DataFrame, methods: list[str], window_ms: int, stride_ms: int,
+             test_subjects: list[str] | None = None) -> dict:
+    """LOSO：回傳 {method: {"y_true","y_pred","per_subject","trial","infer_ms"}}。
+
+    test_subjects：只拿這些人當測試者（其餘人只當訓練資料）。--holdout S4 用：
+    模型只用其他人訓練，在 S4 上算指標＝盲測。
+    """
     data = labeled(df_all)
     trans = transitions(df_all)
     subjects = sorted(data["subject"].unique())
-    if len(subjects) < 2 and any(m != "rule" for m in methods):
+    if test_subjects is not None:
+        missing = set(test_subjects) - set(subjects)
+        if missing:
+            raise ValueError(f"找不到測試者 {sorted(missing)}（資料中有 {subjects}）")
+        subjects = [s for s in subjects if s in set(test_subjects)]
+    if data["subject"].nunique() < 2 and any(not is_rule(m) for m in methods):
         raise ValueError(f"留一人交叉驗證至少需要 2 位受試者，目前只有 {subjects}")
     results = {}
     cache = {}   # (訓練方法, 測試者) → 模型包；混合策略和基底 ML 共用同一折的模型
@@ -450,7 +480,7 @@ def evaluate(df_all: pd.DataFrame, methods: list[str], window_ms: int, stride_ms
         for s in subjects:
             test = data[data["subject"] == s]
             tm = train_method(method)
-            if method == "rule":
+            if is_rule(method):
                 bundle = None
             elif (tm, s) in cache:
                 bundle = cache[(tm, s)]
@@ -472,7 +502,10 @@ def evaluate(df_all: pd.DataFrame, methods: list[str], window_ms: int, stride_ms
             tp, _ = predict_df(method, bundle, ts_)
             tr_wrong += int(np.sum(tp != "none"))
             tr_total += len(ts_)
-        trial = simulate_trials(df_all, all_preds.to_numpy(), all_probs.to_numpy())
+        # 只模擬有當測試者的人（--holdout 時其他人沒有預測，不能算成漏判）
+        tm_mask = df_all["subject"].isin(subjects).to_numpy()
+        trial = simulate_trials(df_all[tm_mask], all_preds.to_numpy()[tm_mask],
+                                all_probs.to_numpy()[tm_mask])
         trial["transition_false_rate"] = tr_wrong / tr_total if tr_total else float("nan")
         results[method] = {"y_true": np.array(y_true, dtype=object),
                            "y_pred": np.array(y_pred, dtype=object),
@@ -528,7 +561,7 @@ def _importance(df: pd.DataFrame, methods: list[str], window_ms: int, stride_ms:
     saved = []
     imp = {}
     for method in methods:
-        if method == "rule" or is_hybrid(method):
+        if is_rule(method) or is_hybrid(method):
             continue
         bundle = fit_bundle(method, training_set(df, method), window_ms, stride_ms)
         if base_method(method) in ("rf", "xgb"):
@@ -569,8 +602,8 @@ DELTA_COLS = ["macro_f1", "accuracy", "miss_rate", "false_rate", "adjacent_acc",
 def baseline_delta(summary: pd.DataFrame) -> pd.DataFrame:
     """各方法指標 − 同視窗長度的規則法（baseline）。"""
     rows = []
-    for _, r in summary[summary["method"] != "rule"].iterrows():
-        b = summary[(summary["method"] == "rule") & (summary["window_ms"] == r["window_ms"])]
+    for _, r in summary[summary["method"] != BASELINE].iterrows():
+        b = summary[(summary["method"] == BASELINE) & (summary["window_ms"] == r["window_ms"])]
         if b.empty:
             continue
         b = b.iloc[0]
@@ -607,10 +640,10 @@ def write_report(summary: pd.DataFrame, per_class: dict, out_dir: Path, dataset_
                   "rule_wrong＝規則法判錯的視窗數；{方法}_rescued＝其中該方法判對的數量。"
                   "「(規則對→此方法錯)」列為負數：規則法判對、該方法反而判錯的視窗數。", "",
                   _md_table(t), ""]
-    ml = summary[summary["method"] != "rule"]
+    ml = summary[~summary["method"].map(is_rule)]
     if not ml.empty:
         best = ml.sort_values("macro_f1", ascending=False).iloc[0]
-        rule = summary[(summary["method"] == "rule") & (summary["window_ms"] == best["window_ms"])]
+        rule = summary[(summary["method"] == BASELINE) & (summary["window_ms"] == best["window_ms"])]
         lines += ["## 成功標準檢查", "",
                   f"- 最佳 ML：{best['method']}（{int(best['window_ms'])}ms），Macro-F1 = {best['macro_f1']:.3f}"
                   f" → {'達標' if best['macro_f1'] >= 0.80 else '未達'} 0.80"]
@@ -653,13 +686,15 @@ def write_report(summary: pd.DataFrame, per_class: dict, out_dir: Path, dataset_
     (out_dir / "report.md").write_text("\n".join(lines), encoding="utf-8")
 
 
-def subject_fps(data_dir) -> dict:
+def subject_fps(data_dir, exclude_subjects=None) -> dict:
     """各受試者的錄製 FPS（幀間隔中位數換算）。"""
     from tools.dataset import find_sessions, load_frames
     gaps = {}
     for fp, _ in find_sessions(data_dir):
         f = load_frames(fp)
         if "subject" not in f.columns or f.empty:
+            continue
+        if exclude_subjects and str(f["subject"].iloc[0]) in set(exclude_subjects):
             continue
         gaps.setdefault(str(f["subject"].iloc[0]), []).extend(f["timestamp_ms"].diff().dropna().tolist())
     return {k: 1000 / float(np.median(v)) for k, v in gaps.items() if v}
@@ -668,20 +703,25 @@ def subject_fps(data_dir) -> dict:
 def run(data_dir, window_list: list[int], methods: list[str], out_dir: Path,
         save_models: bool = False, stride_ms: int | None = None,
         transition_none: bool = False, hybrid: bool = False,
-        hybrid_base: str = "xgb") -> pd.DataFrame:
+        hybrid_base: str = "xgb", baseline: str = "rule",
+        exclude_subjects: list[str] | None = None,
+        holdout: list[str] | None = None) -> pd.DataFrame:
+    """exclude_subjects：完全不讀這些人（開發期間隔離盲測者）。
+    holdout：只拿這些人當測試者，模型只用其他人訓練（盲測）。"""
     from sklearn.metrics import f1_score
-    global HYBRID_BASE
+    global HYBRID_BASE, BASELINE
     HYBRID_BASE = hybrid_base
+    BASELINE = baseline
     stride_ms = stride_ms or config.WINDOW_STRIDE_MS
     methods = list(methods)
-    if "rule" not in methods and hybrid:
-        methods = ["rule"] + methods
+    if baseline not in methods:
+        methods = [baseline] + methods
     if transition_none:
-        methods = methods + [m + TR_SUFFIX for m in methods if m != "rule" and not is_hybrid(m)]
+        methods = methods + [m + TR_SUFFIX for m in methods if not is_rule(m) and not is_hybrid(m)]
     if hybrid:
         methods = methods + [m for m in HYBRID_METHODS if m not in methods]
     try:
-        fps = subject_fps(data_dir)
+        fps = subject_fps(data_dir, exclude_subjects)
     except Exception:
         fps = {}
     extra = {"per_subject": {}, "per_class_delta": {}, "rescue": {}}
@@ -689,13 +729,13 @@ def run(data_dir, window_list: list[int], methods: list[str], out_dir: Path,
     rows, per_class_all, info = [], {}, []
     for wms in window_list:
         print(f"== 視窗 {wms}ms：建立資料集 ==")
-        df = build_dataset(data_dir, wms, stride_ms)
+        df = build_dataset(data_dir, wms, stride_ms, exclude_subjects=exclude_subjects)
         lab = labeled(df)
         counts = lab.groupby(["subject", "label"]).size().unstack(fill_value=0)
         counts.to_csv(out_dir / f"dataset_counts_{wms}.csv", encoding="utf-8-sig")
         info.append(f"- {wms}ms 視窗：受試者 {lab['subject'].nunique()} 位，"
                     f"有標記視窗 {len(lab)}、過渡視窗 {len(transitions(df))}（全部 {len(df)}）")
-        res = evaluate(df, methods, wms, stride_ms)
+        res = evaluate(df, methods, wms, stride_ms, test_subjects=holdout)
         per_class = {}
         per_subject = {}
         for method, r in res.items():
@@ -715,18 +755,21 @@ def run(data_dir, window_list: list[int], methods: list[str], out_dir: Path,
         per_class_all[wms] = pc
         ps_df = pd.DataFrame(per_subject)
         ps_df.index = [f"{s} ({fps[s]:.0f}fps)" if s in fps else str(s) for s in ps_df.index]
-        if "rule" in ps_df.columns:
-            for m in [c for c in ps_df.columns if c != "rule"]:
-                ps_df[f"Δ{m}"] = ps_df[m] - ps_df["rule"]
+        if BASELINE in ps_df.columns:
+            for m in [c for c in ps_df.columns if c != BASELINE]:
+                ps_df[f"Δ{m}"] = ps_df[m] - ps_df[BASELINE]
         ps_df.to_csv(out_dir / f"per_subject_{wms}.csv", encoding="utf-8-sig")
         extra["per_subject"][wms] = ps_df
-        if "rule" in res:
-            pcd = pc.drop(columns="rule").sub(pc["rule"], axis=0)
+        if BASELINE in res:
+            pcd = pc.drop(columns=BASELINE).sub(pc[BASELINE], axis=0)
             pcd.to_csv(out_dir / f"per_class_delta_{wms}.csv", encoding="utf-8-sig")
             extra["per_class_delta"][wms] = pcd
-            order = pd.concat([lab[lab["subject"] == s] for s in sorted(lab["subject"].unique())])
-            others = {m: r["y_pred"] for m, r in res.items() if m != "rule" and not m.endswith(TR_SUFFIX)}
-            rt = rescue_table(order, res["rule"]["y_pred"], others)
+            tested = sorted(holdout) if holdout else sorted(lab["subject"].unique())
+            order = pd.concat([lab[lab["subject"] == s] for s in sorted(lab["subject"].unique())
+                               if s in set(tested)])
+            others = {m: r["y_pred"] for m, r in res.items()
+                      if m != BASELINE and not m.endswith(TR_SUFFIX)}
+            rt = rescue_table(order, res[BASELINE]["y_pred"], others, rule_overrides(BASELINE))
             rt.to_csv(out_dir / f"rescue_{wms}.csv", index=False, encoding="utf-8-sig")
             extra["rescue"][wms] = rt
         saved = _importance(df, methods, wms, stride_ms, out_dir, save_models)
@@ -748,7 +791,8 @@ def main():
     ap = argparse.ArgumentParser(description="規則法 vs LR / RF / XGBoost（留一人交叉驗證）")
     ap.add_argument("--data", default=str(config.DATA_DIR / "raw"))
     ap.add_argument("--window-ms", type=int, nargs="+", default=[500, 1000])
-    ap.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
+    ap.add_argument("--methods", nargs="+", default=METHODS,
+                    help="rule rule_v1 lr rf xgb（另可直接給 hyb_conf、hyb_conf_v1 等）")
     ap.add_argument("--out", default=None, help="輸出資料夾（預設 outputs/eval_時間）")
     ap.add_argument("--save-models", action="store_true",
                     help="用全部受試者訓練並存到 models/ml_{method}_{window}.joblib")
@@ -758,10 +802,17 @@ def main():
                     help="另跑混合策略 hyb_conf / hyb_veto / hyb_gate（規則法 + --hybrid-base）")
     ap.add_argument("--hybrid-base", default="xgb", choices=["lr", "rf", "xgb"],
                     help="混合策略的基底 ML（預設 xgb）")
+    ap.add_argument("--baseline", default="rule", choices=["rule", "rule_v1"],
+                    help="差值表 / 判錯歸因 / 選擇標準的比較對象（預設 rule＝目前門檻）")
+    ap.add_argument("--exclude-subjects", nargs="+", default=None,
+                    help="完全不讀這些受試者（例：開發期間隔離盲測者 S4）")
+    ap.add_argument("--holdout", nargs="+", default=None,
+                    help="盲測：只拿這些受試者當測試者，模型只用其他人訓練")
     args = ap.parse_args()
     out = Path(args.out) if args.out else config.OUTPUT_DIR / f"eval_{datetime.now():%Y%m%d_%H%M%S}"
     run(args.data, args.window_ms, args.methods, out, args.save_models,
-        transition_none=args.transition_none, hybrid=args.hybrid, hybrid_base=args.hybrid_base)
+        transition_none=args.transition_none, hybrid=args.hybrid, hybrid_base=args.hybrid_base,
+        baseline=args.baseline, exclude_subjects=args.exclude_subjects, holdout=args.holdout)
 
 
 if __name__ == "__main__":

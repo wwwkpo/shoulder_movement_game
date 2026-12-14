@@ -154,7 +154,7 @@ stretch_game/
 - 對 14 個逐幀特徵（12 + `hip_rise` + `shoulder_rise`）各算 `mean`、`std`、`max`、`min`、`delta`（末幀 − 首幀），
   欄位名格式 `{feature}_{stat}`，例如 `L_shoulder_angle_mean`，共 70 維；欄位順序固定，存成 `WINDOW_FEATURE_NAMES`
 
-**classifiers/rule.py**（門檻全部放 config，以下是初始值，實測後再調）
+**classifiers/rule.py**（門檻全部放 config；以下是最終 v2 的值，完整變動過程見 docs/ALGORITHM_HISTORY.md）
 判斷優先順序：jump → squat → 手臂 → none
 1. `jump`：`shoulder_rise_max > JUMP_SHOULDER_RISE = 0.15` 且 `shoulder_rise_max - shoulder_rise_min > JUMP_SHOULDER_RANGE = 0.10`（肩膀上升且有起落）；
    沒有肩膀基準時退回 `hip_rise_max > JUMP_RISE = 0.25` 且 `hip_rise` 起伏 `> JUMP_RANGE = 0.35`。
@@ -163,12 +163,13 @@ stretch_game/
    其他標記動作肩膀最高點 p99 只有 0.11。改後跳躍視窗 recall 0 → 0.77，整體 macro-F1 0.80 → 0.885，無動作誤判率不變；
    跳躍試次（連續 3 窗判定）命中 10/10、平均延遲 867ms。
    註：train_eval.simulate_trials 原本沒跳過作廢 / 排除的試次，已修正（視窗帶 trial_discarded 欄）
-2. `squat`：`hip_rise_mean < SQUAT_DROP`；髖部整窗看不到（`hip_rise_mean` 為 NaN）時改用 `shoulder_rise_mean < SQUAT_SHOULDER_DROP`。髖部看得到時只看髖部，避免彎腰（肩膀下降、髖部不動）誤判
+2. `squat`（v2，`SQUAT_MODE = "shoulder"`）：`shoulder_rise_mean < SQUAT_SHOULDER_DROP = -0.3`；肩膀基準沒有時退回 `hip_rise_mean < SQUAT_DROP = -0.3`。
+   v1 是「看髖部、髖部看不到才看肩膀」：S3 髖部基準漂移 → 舉手誤觸蹲下，S2 蹲得淺（髖 −0.24、肩 −0.55）→ 漏判；改後 S1–S3 蹲下 F1 0.52 → 0.86
 3. 手臂（左右各自判斷）：
-   - 舉起條件：`shoulder_angle_mean >= ARM_RAISED_MIN = 25` 且 `elbow_angle_mean >= ELBOW_STRAIGHT_MIN = 140` 且 `shoulder_angle_std <= ARM_STABLE_STD = 12`（維持住才算）
+   - 舉起條件：`shoulder_angle_mean >= ARM_RAISED_MIN = 30` 且 `elbow_angle_mean >= ELBOW_STRAIGHT_MIN = 110`（v2；v1 為 140）且 `shoulder_angle_std <= ARM_STABLE_STD = 12`（維持住才算）
      - 肘角 NaN（手腕看不到）或肩角 `>= ELBOW_CHECK_MAX_ANGLE`（= 145°，180° 等級）時不檢查手肘：手舉到頭頂時手腕貼近 / 超出上緣，MediaPipe 會放錯位置。S1 補錄時 180° 手臂打直，肘角卻只量到 58–155°，改後左 / 右 180° 視窗 recall 0.74 / 0.57 → 0.93 / 1.00，無動作誤判 5 → 7（/221）
-   - 兩手同時舉起 → `none`（遊戲規定一次一隻手）
-   - 角度分級：取最接近者，分界 `67.5 / 112.5 / 157.5`
+   - 兩手同時舉起 → `none`（遊戲規定一次一隻手；另一手門檻 `OTHER_ARM_RAISED_MIN = 40`）
+   - 角度分級：取最接近者，分界 `67.5 / 112.5 / 145`
 4. 其他 → `none`
 
 **main.py 擴充**：`--mode viewer`（現有 M1 畫面）、`--mode classify`（加上校正流程，畫面顯示即時預測 label 與目前視窗統計）
@@ -228,7 +229,7 @@ CALIBRATE → COUNTDOWN(3s) → PROMPT(3s) → FEEDBACK(1s) → WAIT_NEUTRAL →
 
 **需使用者實測**：5 位組員各玩一回合，記錄是否 ≥ 17/20、判定 ≤ 1.5 秒；所有失敗案例整理成「規則法失效案例」（之後說明為何需要機器學習）。
 
-### M6 — 資料錄製與機器學習（S1–S3 已評估，結果見 docs/ML_RESULTS.md）
+### M6 — 資料錄製與機器學習（S1–S4 完成；最終演算法＝規則法 v2，見 docs/ALGORITHM_HISTORY.md）
 
 **tools/record.py**（錄製）
 - 錄製前取景檢查（`framing.py`）：肩膀上方留「上臂長 × 1.1」（180° 時手肘不出畫面）、髖部下方留「肩寬 × 1.5」（蹲下時髖部不出畫面）、左右各留一個上臂長（預估位置超出邊緣 0.5 肩寬以內都算合格，與逐幀判定一致），連續合格 1.5 秒才校正。
@@ -279,6 +280,10 @@ none 內部預設各佔一半權重（`TRANSITION_NONE_SHARE = 0.5`）。
 提升幾乎都來自 S3（髖部基準漂移造成規則法舉手誤觸蹲下）。
 資料備註：S3 原檔 subject 欄誤寫 S2，已修正（原檔 *.orig.csv）；S2 影片有模糊處理，無法用影片重算。
 
+**規則法 v2 與 S4 盲測（2026-12-14）**：只用 S1–S3 開發 v2（蹲下改看肩膀、手肘門檻 140 → 110；S1–S3 試次命中 0.775 → 0.857）。
+凍結 4 個候選（rule v1 / v2、混合 conf v1 / v2）與決策規則後在 S4 盲測：試次命中 0.90 / 0.91 / 0.91 / 0.91，
+全部平手（差 ≤ 3 試次）→ 依預先定好的順序選 **規則法 v2**。四人 LOSO：v2 試次命中 0.870、macro-F1 0.901（v1 0.805 / 0.849）。
+
 **需使用者實測**：
 1. `python main.py --mode game` 確認遊戲畫面（中文、參考線、下方提示是否擋到身體）
 2. `python tools/record.py --subject S1 --save-video` 先錄一位，確認提示、參考線、存檔正常
@@ -309,9 +314,7 @@ none 內部預設各佔一半權重（`TRANSITION_NONE_SHARE = 0.5`）。
 
 ## 7. 尚未完成
 
-- S4、S5 錄製（S1–S3 已完成）；S4 可當獨立測試者驗證混合 conf
+- S5 錄製（S1–S4 已完成），可當第二位盲測者
 - S3 抽查標出的 14 個角度偏離、4 個手肘出畫面試次，看影片確認後決定是否排除
-- 規則法改進（歸因指出）：蹲下改看肩膀或髖部＋肩膀同時下降；手肘打直門檻 140° 過嚴
-- 依第 4 位受試者 / 試玩結果決定 `config.CLASSIFIER` 是否改成 hybrid
 - 實測紀錄（每人一回合 ≥ 17/20、≤ 1.5 秒）、Demo 影片、書面報告
 - 附加功能（提案範圍外，有時間再做）：30° 細分、雙手組合動作、自動調整速度、音效與成績圖表

@@ -216,11 +216,17 @@ def build_windows(frames: pd.DataFrame, window_ms: int, stride_ms: int | None = 
     return df
 
 
-def build_dataset(data_dir, window_ms: int, stride_ms: int | None = None) -> pd.DataFrame:
-    """讀 data_dir 底下所有 session，切成視窗後合併。"""
+def build_dataset(data_dir, window_ms: int, stride_ms: int | None = None,
+                  exclude_subjects=None) -> pd.DataFrame:
+    """讀 data_dir 底下所有 session，切成視窗後合併。exclude_subjects 的 session 完全不讀。"""
     parts = []
+    skip = set(exclude_subjects or [])
     for fp, tp in find_sessions(data_dir):
+        if fp.name.split("_", 1)[0] in skip:
+            continue
         frames = load_frames(fp)
+        if skip and set(frames["subject"].astype(str)) & skip:
+            continue
         file_subj = fp.name.split("_", 1)[0]
         ids = set(frames["subject"].astype(str)) if "subject" in frames.columns else set()
         if ids and ids != {file_subj}:

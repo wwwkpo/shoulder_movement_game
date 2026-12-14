@@ -57,15 +57,29 @@ JUMP_SHOULDER_RANGE = 0.10   # shoulder_rise_max - min 超過此值（視窗內�
 # 蹲下
 SQUAT_DROP = -0.3            # hip_rise_mean 低於此值（髖部比站立低 0.3 個肩寬）
 SQUAT_SHOULDER_DROP = -0.3   # 髖部整窗看不到時：shoulder_rise_mean 低於此值也算蹲下
+# v2（2026-12-14，只用 S1–S3 掃描決定）：蹲下改看肩膀。v1 只看髖部時，S3 髖部基準漂移→舉手誤觸蹲下、
+# S2 蹲得淺（髖 −0.24、肩 −0.55）→漏判；改後 S1–S3 蹲下 F1 0.52 → 0.86、試次命中 0.775 → 0.832
+SQUAT_MODE = "shoulder"      # "hip"（v1：看髖部，看不到才看肩膀）| "shoulder" | "both" | "either"（classifiers/rule.py）
 # 手臂判定
 ARM_RAISED_MIN = 30          # 肩角 >= 此值才算舉起（主手）
 OTHER_ARM_RAISED_MIN = 40    # 「另一隻手」門檻：只用於「兩手同舉→none」判斷，防止身體傾斜誤觸發
-ELBOW_STRAIGHT_MIN = 140     # 肘角 >= 此值才算手臂打直
+# v2：140 → 110。140 時手腕位置不準 / 手臂略彎就判失敗（S1–S3 規則法判錯主因之一）；
+# 掃 90–140：90/100/110 試次命中同為 0.857（140 為 0.832），取最保守的 110；完全不檢查則誤觸 1.71 → 2.74 次／分
+ELBOW_STRAIGHT_MIN = 110     # 肘角 >= 此值才算手臂打直
 ARM_STABLE_STD = 12          # 肩角 std <= 此值才算維持住（不是在移動中）
 # 角度分界（45/90/135/180 四級）
 ARM_ANGLE_BOUNDARIES = (67.5, 112.5, 145.0)
 # 肩角 >= 此值（180° 等級）時不檢查手肘打直：手舉到頭頂時手腕常被放錯位置，肘角不可信
 ELBOW_CHECK_MAX_ANGLE = ARM_ANGLE_BOUNDARIES[2]
+
+# 規則法 v1（S1–S3 ML 階段的 baseline，commit b89b0e5）的門檻快照：
+# RuleClassifier(RULE_V1) 永遠重現 v1，不受上面門檻之後調整影響（train_eval 方法名 rule_v1）
+RULE_V1 = {
+    "JUMP_RISE": 0.25, "JUMP_RANGE": 0.35, "JUMP_SHOULDER_RISE": 0.15, "JUMP_SHOULDER_RANGE": 0.10,
+    "SQUAT_MODE": "hip", "SQUAT_DROP": -0.3, "SQUAT_SHOULDER_DROP": -0.3,
+    "ARM_RAISED_MIN": 30, "OTHER_ARM_RAISED_MIN": 40, "ELBOW_STRAIGHT_MIN": 140, "ARM_STABLE_STD": 12,
+    "ARM_ANGLE_BOUNDARIES": (67.5, 112.5, 145.0), "ELBOW_CHECK_MAX_ANGLE": 145.0,
+}
 
 # ---------- classify 模式監控（M2） ----------
 # 當前肩寬與校正基準相差超過此比例 → 提示「請回到原位」且不輸出預測
@@ -107,7 +121,7 @@ BASELINE_UPDATE_MAX_STD = 0.05    # 視窗內 hip_rise std 超過此值 → 不�
 BASELINE_UPDATE_MAX_OFFSET = 0.3  # 視窗 hip_rise_mean 絕對值超過此值 → 不更新（蹲下/跳躍）
 
 # ---------- 分類器切換（預留給 M6 ML 分類器） ----------
-CLASSIFIER = "rule"          # "rule" | "ml" | "hybrid"
+CLASSIFIER = "rule"          # "rule"（最終：規則法 v2，S4 盲測定案）| "ml" | "hybrid"
 
 # ---------- 資料錄製（M6，tools/record.py） ----------
 DATA_DIR = BASE_DIR / "data"           # 錄製資料根目錄（raw/ 底下放逐幀 CSV）
@@ -132,9 +146,8 @@ ML_MODEL_PATH = BASE_DIR / "models" / "ml_rf_500.joblib"
 ML_RANDOM_STATE = 42                   # 模型隨機種子（讓結果可重現）
 
 # ---------- 混合判斷（classifiers/hybrid.py，--classifier hybrid） ----------
-# 策略由 tools/train_eval.py 的留一人交叉驗證比較選定（見 docs/ML_RESULTS.md）：
-# S1–S3 上 conf（XGBoost，500ms）是三種混合中各項最好的；CLASSIFIER 預設仍是 rule，
-# 等第 4 位受試者或實際試玩確認後再切換
+# 混合判斷（選用）。最終演算法是規則法 v2（CLASSIFIER = "rule"）：S4 盲測時 rule v2、混合 conf
+# 試次命中 0.91 平手（差 ≤ 3 試次），依預先定好的規則選較簡單的規則法（docs/ALGORITHM_HISTORY.md）
 HYBRID_STRATEGY = "conf"               # "conf" | "veto" | "gate"
 HYBRID_CONF = 0.6                      # conf 策略：ML 機率低於此值時退回規則法
 HYBRID_MODEL_PATH = BASE_DIR / "models" / "ml_xgb_500.joblib"   # 混合用的基底 ML 模型
