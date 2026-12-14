@@ -329,6 +329,18 @@ def test_rule_v2_squat_and_elbow():
     print("ok  rule v2：蹲下看肩膀、手肘 110°；RULE_V1 重現舊版")
 
 
+def test_no_jump_when_arm_overhead():
+    """v2.1：手舉過頭（肩角最大 > JUMP_ARM_MAX）時肩膀抬起不算跳躍；v1 不檢查。"""
+    base = build_window_features()
+    jumpy = {**base, "shoulder_rise_max": 0.2, "shoulder_rise_min": 0.0}
+    assert classify(jumpy) == "jump"
+    over = {**jumpy, "L_shoulder_angle_max": 170.0}
+    assert classify(over) != "jump"
+    assert RuleClassifier(config.RULE_V1).predict(over)[0] == "jump"
+    assert any("arm max" in s for s in RuleClassifier().explain(over))
+    print("ok  手舉過頭時肩膀抬起不判跳躍（v1 照舊）")
+
+
 def test_elbow_check_skipped_at_180():
     """肩角達 180° 等級時不檢查手肘（手腕被放錯位置）；135° 以下仍檢查。"""
     wf = build_window_features(l_arm=180.0)
@@ -372,4 +384,5 @@ if __name__ == "__main__":
     test_elbow_check_skipped_at_180()
     test_jump_shoulder()
     test_rule_v2_squat_and_elbow()
+    test_no_jump_when_arm_overhead()
     print("全部通過")

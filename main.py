@@ -32,6 +32,7 @@ import cv2
 import config
 import ui
 from calibration import Calibrator, baseline_update_ok
+from framing import FramingGate, out_of_frame
 from classifiers import make_classifier
 from features import FEATURE_NAMES, compute_frame_features
 from game import Game, GameState
@@ -39,6 +40,7 @@ from judge import Judge
 from logger import GameLogger
 from pose import PoseEstimator
 from source import FrameSource
+from video_writer import TimedVideoWriter
 from window import SlidingWindow, WINDOW_FEATURE_NAMES
 
 
@@ -55,6 +57,10 @@ def parse_args():
     parser.add_argument("--video", help="影片檔路徑；不給就用 Webcam")
     parser.add_argument("--log", action="store_true", help="輸出特徵 CSV 到 outputs/")
     parser.add_argument("--player", default="", help="玩家代號，記錄在 game_results CSV（game 模式）")
+    parser.add_argument("--skip-framing-check", action="store_true",
+                        help="跳過校正前的取景檢查（用 --video 測試時）")
+    parser.add_argument("--save-video", action="store_true",
+                        help="game 模式：校正後存原始影片到 outputs/（需搭配 --log，幀編號記在逐幀 CSV）")
     parser.add_argument("--classifier", choices=["rule", "ml", "hybrid"], default=config.CLASSIFIER,
                         help="分類器：rule=規則法；ml=機器學習模型；hybrid=規則法+ML 混合（預設讀 config.CLASSIFIER）")
     parser.add_argument("--model", default=None,
@@ -256,7 +262,8 @@ def run_classify(args):
     win_stream  = win_logger[1] if win_logger else None
     win_writer  = win_logger[2] if win_logger else None
 
-    # 狀態機：calibrating → classifying
+    # 狀態機：取景檢查 → calibrating → classifying
+    framing = FramingGate(skip=args.skip_framing_check)
     calibrating = True
     calibrator = Calibrator()
     calib = None
@@ -272,7 +279,7 @@ def run_classify(args):
     display = None
     can_update_baseline: bool = False   # 當前視窗允許更新 base_hip_y_px
 
-    print("校正模式：請自然站立，等待 3 秒後開始分類。")
+    print("取景檢查 → 校正（自然站立 3 秒）→ 開始分類。")
     print("按 c 可隨時重新校正，q 離開。")
 
     try:
@@ -307,8 +314,10 @@ def run_classify(args):
                 if dt > 0:
                     fps_smoothed = 0.9 * fps_smoothed + 0.1 / dt if fps_smoothed else 1.0 / dt
 
-                # ---- 校正模式 ----
-                if calibrating:
+                # ---- 取景檢查 → 校正模式 ----
+                if not framing.feed(display, landmarks, ts, mirrored):
+                    pass    # 取景檢查中（提示由 FramingGate 畫在畫面上）
+                elif calibrating:
                     cal_msg, done = calibrator.feed(ts, features, raw)
                     if done:
                         if calibrator.success:
@@ -443,7 +452,8 @@ def run_game(args):
     mirrored = config.MIRROR_DISPLAY
     paused   = False
 
-    # 狀態
+    # 狀態：取景檢查 → 校正 → 遊戲
+    framing     = FramingGate(skip=args.skip_framing_check)
     calibrating = True
     calibrator  = Calibrator()
     calib       = None
@@ -461,8 +471,11 @@ def run_game(args):
     # M5 Logger
     logger: GameLogger | None = GameLogger(args.player) if args.log else None
     logged_result_count = 0  # 追蹤已記錄到 CSV 的結果數量
+    video_writer = None      # --save-video：校正完成後開始寫
+    if args.save_video and logger is None:
+        print("[注意] --save-video 需搭配 --log（影片幀編號記在逐幀 CSV），這次不存影片。")
 
-    print("校正模式：請自然站立，等待 3 秒後開始遊戲。")
+    print("取景檢查 → 校正（自然站立 3 秒）→ 開始遊戲。")
     if logger is not None:
         player_str = f"（玩家：{args.player}）" if args.player else ""
         print(f"記錄模式已啟動{player_str}，結果將存到 outputs/")
@@ -490,6 +503,7 @@ def run_game(args):
                     break
 
                 landmarks  = estimator.detect(frame, ts)
+                clean_frame = frame.copy() if video_writer is not None else None
                 features   = raw = None
                 pose_status = "No person detected"
                 if landmarks is not None:
@@ -508,8 +522,10 @@ def run_game(args):
                     fps_smoothed = (0.9 * fps_smoothed + 0.1 / dt
                                     if fps_smoothed else 1.0 / dt)
 
-                # ---- 校正 ----
-                if calibrating:
+                # ---- 取景檢查 → 校正 ----
+                if not framing.feed(display, landmarks, ts, mirrored):
+                    pass    # 取景檢查中（提示由 FramingGate 畫在畫面上）
+                elif calibrating:
                     cal_msg, done = calibrator.feed(ts, features, raw)
                     if done:
                         if calibrator.success:
@@ -521,6 +537,13 @@ def run_game(args):
                             game  = Game(judge)
                             game.start(ts_ms=ts)
                             print("校正成功，遊戲開始！")
+                            if args.save_video and logger is not None and video_writer is None:
+                                fh, fw = frame.shape[:2]
+                                vpath = config.OUTPUT_DIR / f"game_video_{logger.stamp}.mp4"
+                                video_writer = TimedVideoWriter(cv2.VideoWriter(
+                                    str(vpath), cv2.VideoWriter_fourcc(*"mp4v"), config.VIDEO_FPS, (fw, fh)),
+                                    config.VIDEO_FPS)
+                                print(f"影片存到：{vpath}（從下一幀開始）")
                         else:
                             print(f"[校正失敗] {cal_msg}  → 自動重試")
                             calibrator = Calibrator()
@@ -574,6 +597,20 @@ def run_game(args):
                     if can_update_baseline and feat_ext is not None and calib is not None:
                         calib.update_base_hip(raw["hip_y_px"], dt, raw["shoulder_y_px"])
 
+                    # Logger: 逐幀（含影片幀編號、出畫面關鍵點）
+                    if logger is not None:
+                        fh, fw = frame.shape[:2]
+                        frow = {"timestamp_ms": ts, "target": game.current_target or "",
+                                "valid": int(feat_ext is not None and not out_of_position),
+                                "out_of_frame": ",".join(out_of_frame(landmarks, fw, fh, include_optional=True))
+                                                if landmarks is not None else ""}
+                        if feat_ext is not None:
+                            frow.update(feat_ext)
+                            frow.update(raw)
+                        if clean_frame is not None:
+                            frow["video_frame"] = video_writer.write(clean_frame, ts)
+                        logger.log_frame(frow)
+
                     # 更新狀態機
                     snapshot = game.update(ts, confirmed_label)
 
@@ -616,10 +653,13 @@ def run_game(args):
         source.release()
         estimator.close()
         cv2.destroyAllWindows()
+        if video_writer is not None:
+            video_writer.release()
         if logger is not None:
             game_path, win_path = logger.close()
             print(f"遊戲結果已存到：{game_path}")
             print(f"視窗特徵已存到：{win_path}")
+            print(f"逐幀特徵已存到：{logger.frame_path}")
 
 
 # ------------------------------------------------------------------ #

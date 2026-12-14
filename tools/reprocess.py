@@ -81,11 +81,19 @@ def tail_error(old_hip: np.ndarray, new_hip: np.ndarray, offset: int,
 # ------------------------------------------------------------------ #
 # 重跑姿勢
 
-def detect_video(video_path: Path, frame_dt_ms: float):
-    """逐幀跑 MediaPipe，回傳 (landmarks 清單（沒偵測到為 None）, (寬, 高))。"""
+def detect_video(video_path: Path, frame_dt_ms: float, only: set | None = None):
+    """逐幀跑 MediaPipe，回傳 (landmarks 清單（沒偵測到為 None）, (寬, 高))。
+
+    MediaPipe 的時間戳用影片自身的 FPS（讀不到才用 frame_dt_ms）。
+    only：只偵測這些幀（CSV 的 video_frame），其他幀回傳 None —— 依時間補幀寫入的影片
+    （TimedVideoWriter）有很多重複的補幀，不必重跑。
+    """
     import cv2
     from pose import PoseEstimator
     cap = cv2.VideoCapture(str(video_path))
+    vfps = cap.get(cv2.CAP_PROP_FPS)
+    if vfps and vfps > 0:
+        frame_dt_ms = 1000.0 / vfps
     est = PoseEstimator()
     out, size, i = [], None, 0
     try:
@@ -94,6 +102,10 @@ def detect_video(video_path: Path, frame_dt_ms: float):
             if not ok:
                 break
             size = (frame.shape[1], frame.shape[0])
+            if only is not None and i not in only:
+                out.append(None)
+                i += 1
+                continue
             out.append(est.detect(frame, int(round(i * frame_dt_ms)) + 1))
             i += 1
             if i % 1000 == 0:
@@ -220,11 +232,13 @@ def reprocess_session(frames_path: Path, out_dir: Path | None = None) -> dict:
 
     frame_dt = float(np.median(np.diff(frames["timestamp_ms"]))) if len(frames) > 1 else 33.0
     print(f"[{stem}] {len(frames)} 列，重跑影片姿勢偵測…")
-    landmarks, frame_size = detect_video(video_path, frame_dt)
+    has_vf = "video_frame" in frames.columns and frames["video_frame"].notna().all()
+    # 有 video_frame 時只偵測用得到的幀（舊檔要整段偵測才能對齊）
+    only = set(frames["video_frame"].astype(int)) if has_vf else None
+    landmarks, frame_size = detect_video(video_path, frame_dt, only)
     new_hip = hip_y_series(landmarks)
 
     info = {"session": stem, "rows": len(frames), "video_frames": len(landmarks)}
-    has_vf = "video_frame" in frames.columns and frames["video_frame"].notna().all()
     if has_vf:
         frames["video_frame"] = frames["video_frame"].astype(int)
         info["offset"] = "video_frame 欄"

@@ -8,6 +8,7 @@ CAMERA_INDEX = 0            # 筆電內建鏡頭通常是 0，外接的試 1
 CAMERA_WIDTH = 1280
 CAMERA_HEIGHT = 720
 CAMERA_FPS = 30
+VIDEO_FPS = 30               # 錄製影片固定 FPS（tools/record.py 依實際時間戳補幀；不可低於相機 FPS）
 # Windows 開鏡頭很慢或打不開時改成 True（改用 DirectShow）
 USE_DSHOW_ON_WINDOWS = False
 
@@ -39,6 +40,10 @@ OUTPUT_DIR = BASE_DIR / "outputs"
 CALIBRATION_SEC = 3          # 站立校正收集秒數
 # 有效幀比例低於此值 → 校正失敗，要求重來
 CALIBRATION_MIN_VALID_RATIO = 0.6
+# v2.1 肩角閃跳過濾（window.py）：視窗內與中位數差 > ARM_SPIKE_DEG 的幀，該側手臂特徵不列入統計；None＝不過濾
+ARM_SPIKE_DEG = 60
+ARM_SPIKE_MIN_FRAMES = 3     # 視窗內有肩角的幀少於此數時不過濾（中位數不可靠）
+ARM_SPIKE_MAX_SHARE = 1 / 3  # 閃跳幀超過此比例時不過濾（兩群差不多多 → 分不出哪邊是錯的，交給 std 判斷）
 # 校正期間 hip_y_px 標準差 / 肩寬 超過此值 → 沒站穩，要求重來
 CALIBRATION_MAX_HIP_STD_RATIO = 0.1
 
@@ -54,6 +59,9 @@ JUMP_RANGE = 0.35            # hip_rise_max - hip_rise_min 超過此值才算跳
 # 以上兩個是沒有肩膀基準時的後備；平常用肩膀上升判斷跳躍（classifiers/rule.py _jump）
 JUMP_SHOULDER_RISE = 0.15    # shoulder_rise_max 超過此值（肩膀比站立高 0.15 肩寬）
 JUMP_SHOULDER_RANGE = 0.10   # shoulder_rise_max - min 超過此值（視窗內有起落）
+# v2.1：任一手肩角最大值超過此值 → 不判跳躍。手舉過頭時肩膀會跟著抬起（S1 試玩舉 180° 途中
+# shoulder_rise_max 0.16–0.17 → 誤判 jump）；錄製資料中真實跳躍視窗手臂最大肩角 p99 = 73°。None＝不檢查
+JUMP_ARM_MAX = 120
 # 蹲下
 SQUAT_DROP = -0.3            # hip_rise_mean 低於此值（髖部比站立低 0.3 個肩寬）
 SQUAT_SHOULDER_DROP = -0.3   # 髖部整窗看不到時：shoulder_rise_mean 低於此值也算蹲下
@@ -76,6 +84,7 @@ ELBOW_CHECK_MAX_ANGLE = ARM_ANGLE_BOUNDARIES[2]
 # RuleClassifier(RULE_V1) 永遠重現 v1，不受上面門檻之後調整影響（train_eval 方法名 rule_v1）
 RULE_V1 = {
     "JUMP_RISE": 0.25, "JUMP_RANGE": 0.35, "JUMP_SHOULDER_RISE": 0.15, "JUMP_SHOULDER_RANGE": 0.10,
+    "JUMP_ARM_MAX": None,
     "SQUAT_MODE": "hip", "SQUAT_DROP": -0.3, "SQUAT_SHOULDER_DROP": -0.3,
     "ARM_RAISED_MIN": 30, "OTHER_ARM_RAISED_MIN": 40, "ELBOW_STRAIGHT_MIN": 140, "ARM_STABLE_STD": 12,
     "ARM_ANGLE_BOUNDARIES": (67.5, 112.5, 145.0), "ELBOW_CHECK_MAX_ANGLE": 145.0,
@@ -109,7 +118,7 @@ CONFIRM_DISPLAY_MS = 1000
 
 # ---------- 遊戲（M4） ----------
 GAME_COUNTDOWN_MS = 3000     # 開局倒數長度（毫秒）
-GAME_PROMPT_MS = 3000        # 每題時間限制（毫秒）
+GAME_PROMPT_MS = 4000        # 每題時間限制（毫秒）。3000 → 4000：S1 試玩反應 1.1–1.4 s + 舉手 0.7 s + 確認 0.9 s ≈ 2.9 s，3 s 太緊
 GAME_FEEDBACK_MS = 1000      # 成功/逾時回饋顯示時間（毫秒）
 GAME_WAIT_NEUTRAL_MS = 2000  # 等待回到中立姿勢的最長時間（毫秒）
 

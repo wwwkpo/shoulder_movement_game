@@ -1,7 +1,7 @@
 """遊戲狀態機（M4）。
 
 狀態流程：
-    COUNTDOWN(3s) → PROMPT(3s) → FEEDBACK(1s) → WAIT_NEUTRAL(≤2s) → PROMPT … → RESULT
+    COUNTDOWN(3s) → PROMPT(4s) → FEEDBACK(1s) → WAIT_NEUTRAL(≤2s) → PROMPT … → RESULT
 
 PROMPT 規則：
   - 只有判定為目標類別才算成功（舉到 135° 途中確認到 45°/90° 不算錯）

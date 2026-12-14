@@ -102,3 +102,41 @@ def draw_framing_guide(display, result: FramingResult, mirrored: bool) -> None:
     if 0 <= low < h:
         cv2.line(display, (0, low), (w, low), ui.CYAN, 2)
     ui.put_text(display, "hip (squat)", (10, min(h - 6, low - 6)), ui.CYAN, 0.5, 1)
+
+
+class FramingGate:
+    """取景檢查關卡：站好且連續合格 FRAMING_OK_MS 才放行（錄製工具與遊戲共用）。
+
+    用法：每幀呼叫 feed(display, landmarks, ts, mirrored)，回傳 True 表示已通過。
+    skip=True 時直接放行（--skip-framing-check，例如用影片測試）。
+    """
+
+    def __init__(self, skip: bool = False):
+        self.done = skip
+        self._ok_since = None
+
+    def feed(self, display, landmarks, ts: int, mirrored: bool) -> bool:
+        if self.done:
+            return True
+        import ui
+        h, w = display.shape[:2]
+        if landmarks is None:
+            self._ok_since = None
+            msgs = ["偵測不到人：請站到鏡頭前（上半身到髖部入鏡）"]
+        else:
+            res = check_framing(landmarks, w, h)
+            draw_framing_guide(display, res, mirrored)
+            msgs = res.problems or ["取景 OK，請保持不動…"]
+            if res.ok:
+                self._ok_since = ts if self._ok_since is None else self._ok_since
+                if ts - self._ok_since >= config.FRAMING_OK_MS:
+                    self.done = True
+                    print("取景 OK，開始校正。")
+            else:
+                self._ok_since = None
+        ui.put_text_pil(display, "取景檢查：請自然站立", (w // 2, 50), ui.CYAN, 40, center=True)
+        for i, m in enumerate(msgs):
+            color = ui.GREEN if m.startswith("取景 OK") else ui.RED
+            ui.put_text_pil(display, m, (w // 2, h - ui.BOTTOM_MSG_OFFSET - 50 * (len(msgs) - 1 - i)),
+                            color, 32, center=True)
+        return self.done

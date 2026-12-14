@@ -87,5 +87,54 @@ class TestRecompute(unittest.TestCase):
             recompute_rows(frames, [None] * len(lms), (W, H))
 
 
+class _FakeWriter:
+    def __init__(self):
+        self.frames = []
+
+    def write(self, f):
+        self.frames.append(f)
+
+    def release(self):
+        pass
+
+
+class TestTimedVideoWriter(unittest.TestCase):
+    """錄製影片依實際時間戳補幀：相機降幀時影片時間仍＝真實時間。"""
+
+    def test_slow_camera_fills_gaps(self):
+        from video_writer import TimedVideoWriter
+        w = _FakeWriter()
+        tv = TimedVideoWriter(w, 30)
+        idx = [tv.write(f"f{i}", 1000 + i * 100) for i in range(4)]     # 10 FPS 相機
+        self.assertEqual(idx, [0, 3, 6, 9])
+        self.assertEqual(w.frames, ["f0"] * 3 + ["f1"] * 3 + ["f2"] * 3 + ["f3"])
+        # 中途掉到 5 FPS：仍跟著時間走
+        self.assertEqual(tv.write("f4", 1000 + 300 + 200), 15)
+
+    def test_fast_camera_never_drops(self):
+        from video_writer import TimedVideoWriter
+        w = _FakeWriter()
+        tv = TimedVideoWriter(w, 30)
+        idx = [tv.write(i, i * 10) for i in range(5)]                   # 100 FPS：比影片快
+        self.assertEqual(idx, [0, 1, 2, 3, 4])                         # 每張都保留
+        self.assertEqual(len(w.frames), 5)
+
+    def test_real_video_duration_matches_time(self):
+        import tempfile
+        import cv2
+        from video_writer import TimedVideoWriter
+        with tempfile.TemporaryDirectory() as d:
+            path = str(Path(d) / "v.mp4")
+            tv = TimedVideoWriter(cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), 30, (64, 48)), 30)
+            img = np.zeros((48, 64, 3), np.uint8)
+            vf = [tv.write(img, int(i * 1000 / 9)) for i in range(19)]   # 9 FPS、2 秒
+            tv.release()
+            cap = cv2.VideoCapture(path)
+            n, fps = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)), cap.get(cv2.CAP_PROP_FPS)
+            cap.release()
+            self.assertAlmostEqual(n / fps, 2.0, delta=0.05)              # 影片長度＝真實 2 秒
+            self.assertAlmostEqual(vf[9] / fps, 1.0, delta=0.05)          # 第 9 幀（1 秒）在影片 1 秒處
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

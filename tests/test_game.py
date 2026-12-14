@@ -211,5 +211,28 @@ class TestStateMachine(unittest.TestCase):
         self.assertEqual(snap["score"], 20)
 
 
+class TestGameLoggerFrames(unittest.TestCase):
+    def test_frame_csv(self):
+        """--log 時逐幀 CSV 一起寫出，缺的欄位留空。"""
+        import csv, tempfile
+        from logger import FRAME_COLS, GameLogger
+        old = config.OUTPUT_DIR
+        with tempfile.TemporaryDirectory() as d:
+            config.OUTPUT_DIR = Path(d)
+            try:
+                lg = GameLogger("T")
+                lg.log_frame({"timestamp_ms": 0, "target": "left_180", "valid": 1,
+                              "L_shoulder_angle": 170.0, "video_frame": 0})
+                lg.log_frame({"timestamp_ms": 33, "valid": 0})
+                lg.close()
+                with lg.frame_path.open(encoding="utf-8-sig") as f:
+                    rows = list(csv.DictReader(f))
+            finally:
+                config.OUTPUT_DIR = old
+        self.assertEqual(list(rows[0].keys()), FRAME_COLS)
+        self.assertEqual(rows[0]["L_shoulder_angle"], "170.0")
+        self.assertEqual(rows[1]["L_shoulder_angle"], "")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

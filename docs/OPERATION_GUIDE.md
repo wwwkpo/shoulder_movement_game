@@ -105,13 +105,15 @@ python main.py --mode game
 | 用途 | 指令 |
 |---|---|
 | 記錄結果到 `outputs/`（指定玩家代號） | `python main.py --mode game --log --player A` |
+| 試玩除錯：另存逐幀特徵與影片（判不到時可看是哪幾幀出問題） | `python main.py --mode game --log --save-video --player A` |
 | 改用機器學習模型判定 | `python main.py --mode game --classifier ml --model models/ml_rf_500.joblib` |
-| 規則法 + ML 混合判定（選用；最終演算法是規則法 v2，見 docs/ALGORITHM_HISTORY.md） | `python main.py --mode game --classifier hybrid` |
+| 規則法 + ML 混合判定（選用；最終演算法是規則法 v2.1，見 docs/ALGORITHM_HISTORY.md） | `python main.py --mode game --classifier hybrid` |
 | 即時分類（除錯，看每個視窗判成什麼） | `python main.py --mode classify` |
 | 只看骨架 | `python main.py --mode viewer` |
-| 用影片代替鏡頭 | `python main.py --mode game --video 影片.mp4` |
+| 用影片代替鏡頭（跳過取景檢查） | `python main.py --mode game --video 影片.mp4 --skip-framing-check` |
 
-**流程**：自然站立校正 3 秒 → 一回合 20 題、每題限時 3 秒 → 結果畫面。
+**流程**：取景檢查（和錄製相同：自然站立，畫面框線變綠並維持 1.5 秒）→ 自然站立校正 3 秒 → 一回合 20 題、每題限時 4 秒 → 結果畫面。
+取景沒過通常是站太近：往後退到 180° 舉手時手肘也在畫面內。站太近時 MediaPipe 會在手舉過頭時把手臂放錯位置，180° 會判不到。
 
 **動作**（手臂一律從身體側面舉起、一次只舉一隻手、手臂打直）：
 左手 / 右手 45°、90°、135°、180°，蹲下，跳躍（原地連續小跳）。

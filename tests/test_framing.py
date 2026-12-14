@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np  # noqa: E402
 
-from framing import check_framing, out_of_frame, upper_arm_length  # noqa: E402
+import config  # noqa: E402
+from framing import FramingGate, check_framing, out_of_frame, upper_arm_length  # noqa: E402
 from pose import L_ELBOW, L_WRIST  # noqa: E402
 from tests.test_features import ARM, make_pose  # noqa: E402
 from tools.dataset import RAW_COLUMNS  # noqa: E402
@@ -97,6 +98,20 @@ class TestRecorderExtras(unittest.TestCase):
         self.assertIsNotNone(low)
         self.assertAlmostEqual(low, 15, delta=0.5)
         self.assertIsNone(rec_fps_warn([0]))
+
+    def test_gate_needs_sustained_ok(self):
+        """取景要連續合格 FRAMING_OK_MS 才放行；中途站太近或沒偵測到人就重新計時。"""
+        disp = np.zeros((H, W, 3), np.uint8)
+        g = FramingGate()
+        ok_ms = config.FRAMING_OK_MS
+        self.assertFalse(g.feed(disp, make_pose(), 0, True))
+        self.assertFalse(g.feed(disp, zoom(make_pose(), 3.0), ok_ms // 2, True))    # 太近 → 重來
+        self.assertFalse(g.feed(disp, make_pose(), ok_ms, True))
+        self.assertFalse(g.feed(disp, None, ok_ms + 100, True))                      # 沒人 → 重來
+        self.assertFalse(g.feed(disp, make_pose(), ok_ms + 200, True))
+        self.assertTrue(g.feed(disp, make_pose(), 2 * ok_ms + 200, True))
+        self.assertTrue(g.feed(disp, None, 2 * ok_ms + 300, True))                   # 通過後不再檢查
+        self.assertTrue(FramingGate(skip=True).feed(disp, None, 0, True))
 
     def test_raw_columns(self):
         # 新欄位接在最後，舊檔（沒有這兩欄）仍可讀

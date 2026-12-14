@@ -3,12 +3,14 @@
 產生兩個 CSV 到 outputs/ 目錄：
 - game_results_YYYYmmdd_HHMMSS.csv    : 每題結果
 - window_features_YYYYmmdd_HHMMSS.csv : 逐視窗特徵（ML 訓練資料格式）
+- frame_features_YYYYmmdd_HHMMSS.csv  : 逐幀特徵（校正後每幀一列；查肩角閃跳等偵測問題用）
 """
 import csv
 from datetime import datetime
 from pathlib import Path
 
 import config
+from features import FEATURE_NAMES
 from window import WINDOW_FEATURE_NAMES
 
 # 遊戲結果 CSV 欄位
@@ -21,6 +23,12 @@ _GAME_COLS = [
 _WIN_COLS = [
     "timestamp_ms", "target", "pred", "prob", "confirmed",
     *WINDOW_FEATURE_NAMES,
+]
+
+# 逐幀 CSV 欄位：video_frame 對應 --save-video 影片的幀編號；out_of_frame 為出畫面的關鍵點
+FRAME_COLS = [
+    "timestamp_ms", "target", "valid", *FEATURE_NAMES, "hip_rise", "shoulder_rise",
+    "hip_y_px", "shoulder_width_px", "shoulder_y_px", "out_of_frame", "video_frame",
 ]
 
 
@@ -49,6 +57,13 @@ class GameLogger:
         self._win_stream = self._win_path.open("w", encoding="utf-8-sig", newline="")
         self._win_writer = csv.DictWriter(self._win_stream, fieldnames=_WIN_COLS)
         self._win_writer.writeheader()
+
+        self.stamp = stamp
+        self._frame_path = config.OUTPUT_DIR / f"frame_features_{stamp}.csv"
+        self._frame_stream = self._frame_path.open("w", encoding="utf-8-sig", newline="")
+        self._frame_writer = csv.DictWriter(self._frame_stream, fieldnames=FRAME_COLS,
+                                            extrasaction="ignore", restval="")
+        self._frame_writer.writeheader()
 
     # ------------------------------------------------------------------ #
     @property
@@ -109,8 +124,17 @@ class GameLogger:
         self._win_writer.writerow(row)
 
     # ------------------------------------------------------------------ #
+    def log_frame(self, row: dict) -> None:
+        """記錄一幀（欄位見 FRAME_COLS，缺的欄位留空）。"""
+        self._frame_writer.writerow(row)
+
+    @property
+    def frame_path(self) -> Path:
+        return self._frame_path
+
     def close(self) -> tuple[Path, Path]:
-        """關閉所有檔案，回傳 (game_results_path, window_features_path)。"""
+        """關閉所有檔案，回傳 (game_results_path, window_features_path)；逐幀檔見 frame_path。"""
         self._game_stream.close()
         self._win_stream.close()
+        self._frame_stream.close()
         return self._game_path, self._win_path

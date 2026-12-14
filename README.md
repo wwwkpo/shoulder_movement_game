@@ -6,7 +6,7 @@
 ---
 
 > 完整操作步驟（安裝、玩遊戲、錄資料、檢查、訓練、常見問題）見 [docs/OPERATION_GUIDE.md](docs/OPERATION_GUIDE.md)。
-> 最終演算法（規則法 v2，S4 盲測定案）與完整的演算法變動過程見 [docs/ALGORITHM_HISTORY.md](docs/ALGORITHM_HISTORY.md)。
+> 最終演算法（規則法 v2.1：S4 盲測定案 v2，S1 試玩後小修）與完整的演算法變動過程見 [docs/ALGORITHM_HISTORY.md](docs/ALGORITHM_HISTORY.md)。
 
 ## 環境需求
 
@@ -68,7 +68,7 @@ python main.py --mode game --video assets/sample.mp4
 
 1. **校正**：自然站立 3 秒，系統記錄基準姿勢
 2. **倒數**：3 秒倒數
-3. **20 題提示**：螢幕顯示目標動作，需在 3 秒內完成
+3. **20 題提示**：螢幕顯示目標動作，需在 4 秒內完成
    - 10 種動作（左右各 45°/90°/135°/180° 側舉、蹲下、跳躍）各出 2 次
    - 連續 3 個視窗（500ms/窗）判定相同動作 → 確認成功
 4. **結果畫面**：顯示總分、各題反應時間；按 `r` 再玩
@@ -89,7 +89,11 @@ python main.py --mode game --video assets/sample.mp4
 
 ## 輸出 CSV（`--log`）
 
-執行遊戲時加 `--log`，會在 `outputs/` 產生兩個 CSV：
+執行遊戲時加 `--log`，會在 `outputs/` 產生三個 CSV（加 `--save-video` 另存 `game_video_*.mp4`，30 FPS 依實際時間寫入）：
+
+- `frame_features_YYYYmmdd_HHMMSS.csv`：校正後逐幀特徵，含 `target`、`valid`、`out_of_frame`、`video_frame`（影片幀編號），查偵測問題用。
+
+遊戲開始前會先做取景檢查（同錄製工具）；用 `--video` 測試時加 `--skip-framing-check`。
 
 ### `game_results_YYYYmmdd_HHMMSS.csv`
 
@@ -190,8 +194,10 @@ jump → squat → 手臂舉起（左/右 × 45/90/135/180°）→ none
 |------|------|------|
 | `WINDOW_MS` | 500 | 滑動視窗長度（毫秒） |
 | `CONFIRM_WINDOWS` | 3 | 連續幾個視窗才確認 |
-| `GAME_PROMPT_MS` | 3000 | 每題時間限制（毫秒） |
+| `GAME_PROMPT_MS` | 4000 | 每題時間限制（毫秒） |
 | `ARM_RAISED_MIN` | 30 | 肩角最小值才算舉起（度） |
+| `ARM_SPIKE_DEG` | 60 | 視窗內肩角與中位數差超過此值的幀視為偵測閃跳、不列入統計（None 關閉） |
+| `JUMP_ARM_MAX` | 120 | 任一手肩角超過此值時不判跳躍（手舉過頭肩膀會抬起） |
 | `CAMERA_INDEX` | 0 | Webcam 編號 |
 
 ---
@@ -231,12 +237,12 @@ python tools/train_eval.py --transition-none
 # 4. 遊戲改用 ML 模型（視窗長度自動跟著模型）
 python main.py --mode game --classifier ml --model models/ml_rf_500.joblib
 
-# 規則法 + ML 混合（選用；最終演算法是規則法 v2，見 docs/ALGORITHM_HISTORY.md）
+# 規則法 + ML 混合（選用；最終演算法是規則法 v2.1，見 docs/ALGORITHM_HISTORY.md）
 python tools/train_eval.py --hybrid --save-models
 python main.py --mode game --classifier hybrid
 ```
 
-- 影片（`--save-video`）以校正時實測的 FPS 寫入，播放速度正確；`frames.csv` 的 `video_frame` 欄對應影片幀編號，`out_of_frame` 欄記錄出畫面的關節。影片常超過 GitHub 100MB 上限，不要 commit。
+- 影片（`--save-video`）固定 30 FPS、依每幀實際時間戳補幀寫入，錄製途中相機降幀播放速度也正確；`frames.csv` 的 `video_frame` 欄是該幀在影片中的幀編號，`out_of_frame` 欄記錄出畫面的關節。影片常超過 GitHub 100MB 上限，不要 commit。
 - 錄製只存逐幀特徵（`data/raw/*_frames.csv`），`tools/dataset.py` 離線切視窗；同一份錄製可比較不同視窗長度。
 - 視窗完全落在「保持」階段才標記為該動作；擺姿勢、放下的過渡視窗不當訓練資料，但會用來模擬即時判定（試次命中率、判定延遲）。
 - 過渡實驗（`--transition-none`）：測試集不變，只多了訓練資料；報告會列出 `_tr` 與原方法的差值。`transition_false_rate`（手還在動卻判成動作的比例）下降是收穫，試次命中率下降、判定延遲變長是代價。保持開始前 `TRANSITION_MARGIN_MS`（300ms）內的視窗不算過渡，避免把已經舉到位的畫面標成 none。過渡視窗數量約為無動作腳本的 4 倍，所以訓練權重會分兩層調整：每個類別總權重相同，none 類別內部過渡與腳本各佔 `TRANSITION_NONE_SHARE`（預設 0.5）。

@@ -23,8 +23,9 @@
 輸出（data/raw/）：
     {subject}_{時間}_frames.csv   逐幀特徵（tools/dataset.py 離線切視窗）
     {subject}_{時間}_trials.csv   每個試次起訖時間、是否作廢、實測平均肩角
-    {subject}_{時間}_video.mp4    原始影片（--save-video；校正完成後開始錄，
-                                  以實測 FPS 寫入，播放速度正確；frames.csv 的 video_frame 對應幀編號）
+    {subject}_{時間}_video.mp4    原始影片（--save-video；校正完成後開始錄）。固定 VIDEO_FPS 寫入、
+                                  依每幀的實際時間戳補幀（TimedVideoWriter），錄製途中相機降幀
+                                  播放速度也正確；frames.csv 的 video_frame 是該幀在影片中的幀編號
 """
 import argparse
 import random
@@ -38,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import config  # noqa: E402
 from game import GAME_LABELS  # noqa: E402
 from tools.dataset import RawWriter, write_trials  # noqa: E402
+from video_writer import TimedVideoWriter  # noqa: E402
 
 INTRO_MS = 3000   # 校正完成後的倒數
 
@@ -241,7 +243,7 @@ def run(args):
     import cv2
     import ui
     from calibration import Calibrator, baseline_update_ok
-    from framing import check_framing, draw_framing_guide, out_of_frame
+    from framing import FramingGate, out_of_frame
     from classifiers.rule import RuleClassifier
     from features import compute_frame_features
     from pose import PoseEstimator
@@ -264,8 +266,7 @@ def run(args):
     rule = RuleClassifier()
     win = SlidingWindow()
     calibrator, calib = Calibrator(), None
-    framing_ok_since = None              # 取景連續合格的起點（ts）
-    framing_done = args.skip_framing_check
+    framing = FramingGate(skip=args.skip_framing_check)
     calib_ts: list[int] = []             # 校正期間時間戳，用來估實際 FPS（影片寫入速度）
     video_frame = -1
     mirrored, paused = config.MIRROR_DISPLAY, False
@@ -282,8 +283,7 @@ def run(args):
                     break
                 # 影片在校正完成後才開始寫（寫原始影格，未畫骨架）
                 if video_writer is not None:
-                    video_writer.write(frame)
-                    video_frame += 1
+                    video_frame = video_writer.write(frame, ts)
 
                 landmarks = estimator.detect(frame, ts)
                 features = raw = None
@@ -304,27 +304,8 @@ def run(args):
                     fps = 0.9 * fps + 0.1 / dt if fps else 1.0 / dt
 
                 h, w = display.shape[:2]
-                if not framing_done:
-                    # ---- 取景檢查 ----
-                    if landmarks is None:
-                        framing_ok_since = None
-                        msgs = ["偵測不到人：請站到鏡頭前（上半身到髖部入鏡）"]
-                    else:
-                        res = check_framing(landmarks, w, h)
-                        draw_framing_guide(display, res, mirrored)
-                        msgs = res.problems or ["取景 OK，請保持不動…"]
-                        if res.ok:
-                            framing_ok_since = ts if framing_ok_since is None else framing_ok_since
-                            if ts - framing_ok_since >= config.FRAMING_OK_MS:
-                                framing_done = True
-                                print("取景 OK，開始校正。")
-                        else:
-                            framing_ok_since = None
-                    ui.put_text_pil(display, "取景檢查：請自然站立", (w // 2, 50), ui.CYAN, 40, center=True)
-                    for i, m in enumerate(msgs):
-                        color = ui.GREEN if m.startswith("取景 OK") else ui.RED
-                        ui.put_text_pil(display, m, (w // 2, h - ui.BOTTOM_MSG_OFFSET - 50 * (len(msgs) - 1 - i)),
-                                        color, 32, center=True)
+                if not framing.feed(display, landmarks, ts, mirrored):
+                    pass    # 取景檢查中（提示由 FramingGate 畫在畫面上）
                 elif calib is None:
                     msg, done = calibrator.feed(ts, features, raw)
                     calib_ts.append(ts)
@@ -334,12 +315,11 @@ def run(args):
                             schedule.start(ts)
                             print("校正成功，開始錄製。")
                             if args.save_video:
-                                span = calib_ts[-1] - calib_ts[0]
-                                rec_fps = (len(calib_ts) - 1) * 1000 / span if span > 0 else config.CAMERA_FPS
-                                video_writer = cv2.VideoWriter(
+                                video_writer = TimedVideoWriter(cv2.VideoWriter(
                                     str(out_dir / f"{stem}_video.mp4"),
-                                    cv2.VideoWriter_fourcc(*"mp4v"), round(rec_fps, 2), (w, h))
-                                print(f"實測 FPS {rec_fps:.1f}，影片以此速度寫入。")
+                                    cv2.VideoWriter_fourcc(*"mp4v"), config.VIDEO_FPS, (w, h)),
+                                    config.VIDEO_FPS)
+                                print(f"影片以 {config.VIDEO_FPS} FPS 依實際時間寫入（相機降幀時補幀）。")
                             if rec_fps_warn(calib_ts):
                                 print(f"[注意] 實測 FPS 只有 {rec_fps_warn(calib_ts):.1f}，"
                                       "光線不足時相機會自動降幀，請開燈補光。")

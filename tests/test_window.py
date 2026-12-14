@@ -10,7 +10,12 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import config
-from window import SlidingWindow, WINDOW_FEATURE_NAMES
+from window import SlidingWindow, WINDOW_FEATURE_NAMES, spike_frames
+
+# 下面的統計運算測試把同一條合成數列（例如 0→500）餵給所有特徵，肩角也一樣，
+# 不是真實手臂動作；肩角閃跳過濾另有專門測試（test_arm_spike_*），這裡先關掉
+SPIKE_DEFAULT = config.ARM_SPIKE_DEG
+config.ARM_SPIKE_DEG = None
 
 
 # ------------------------------------------------------------------ #
@@ -277,6 +282,50 @@ def test_nan_feature_skipped():
 
 # ------------------------------------------------------------------ #
 
+def _arm_window(angles, elbow=170.0):
+    """肩角序列（約 10 FPS）→ 視窗結果；其他特徵固定。"""
+    win = SlidingWindow(window_ms=500, stride_ms=200)
+    out = None
+    for i, a in enumerate(angles):
+        f = make_features(0.0)
+        f.update({"L_shoulder_angle": a, "L_elbow_angle": 30.0 if a < 90 else elbow,
+                  "R_shoulder_angle": 15.0, "R_elbow_angle": 170.0})
+        r = win.feed(i * 100, f)
+        if r is not None:
+            out = r
+    return out
+
+
+def test_arm_spike_filtered():
+    """手舉 170°，中間 2 幀閃成 10°（偵測錯誤）→ 過濾後平均、std 回到正常，該幀肘角也不計。"""
+    config.ARM_SPIKE_DEG = SPIKE_DEFAULT
+    try:
+        r = _arm_window([170, 171, 10, 169, 12, 170, 172])
+        assert abs(r["L_shoulder_angle_mean"] - 170.4) < 1.0, r["L_shoulder_angle_mean"]
+        assert r["L_shoulder_angle_std"] < config.ARM_STABLE_STD
+        assert r["L_elbow_angle_min"] == 170.0            # 閃跳幀的肘角（30）不列入
+        assert r["R_shoulder_angle_mean"] == 15.0         # 另一側不受影響
+        config.ARM_SPIKE_DEG = None
+        r0 = _arm_window([170, 171, 10, 169, 12, 170, 172])
+        assert r0["L_shoulder_angle_std"] > 50            # 不過濾就是 S1 試玩看到的樣子
+    finally:
+        config.ARM_SPIKE_DEG = None
+    print("ok  肩角閃跳幀被過濾（多數幀在高位）")
+
+
+def test_arm_spike_keeps_real_motion():
+    """正常舉手（逐幀漸增）不會被過濾；有效幀太少不過濾；None 不過濾。"""
+    ramp = [20, 40, 60, 80, 100, 120]
+    assert spike_frames(ramp, 60, 3) == set()
+    assert spike_frames([170, 10], 60, 3) == set()
+    assert spike_frames([170, 10, 170, 171], None, 3) == set()
+    assert spike_frames([170, float("nan"), 10, 170, 168], 60, 3) == {2}
+    alt = [30, 150, 30, 150, 30, 150, 30]          # 兩群差不多多：分不出誰錯，不過濾
+    assert spike_frames(alt, 60, 3, 1 / 3) == set()
+    assert spike_frames([170, 171, 10, 169, 12, 170, 172], 60, 3, 1 / 3) == {2, 4}
+    print("ok  正常移動、幀數不足、停用時不過濾")
+
+
 if __name__ == "__main__":
     test_first_window_waits_full_duration()
     test_stats_constant_signal()
@@ -289,4 +338,6 @@ if __name__ == "__main__":
     test_reset_clears_buffer()
     test_std_ddof0()
     test_nan_feature_skipped()
+    test_arm_spike_filtered()
+    test_arm_spike_keeps_real_motion()
     print("全部通過")

@@ -26,6 +26,15 @@
 統計量只用該特徵有值的幀計算；視窗內該特徵完全沒有值 → 五個統計量都是 NaN。
 （舊版填 0.0，會讓「肘角 = 0」被誤認成手彎到底。）
 
+肩角閃跳過濾（v2.1，ARM_SPIKE_DEG）
+----------------------------------
+手舉過頭時 MediaPipe 偶爾把手臂放成垂下的位置，單幀肩角從 ~170° 掉到 ~10° 再跳回
+（S1 試玩：視窗肩角平均 110–155°、最小值 7–17°、std 50–79 → 永遠不算「維持住」）。
+計算統計前，左右各自：視窗內有肩角的幀 >= ARM_SPIKE_MIN_FRAMES 時，與視窗中位數差
+> ARM_SPIKE_DEG 的幀當作偵測錯誤，該幀該側手臂特徵（肩角、肘角、手腕 dx/dy）不列入統計。
+閃跳幀超過 ARM_SPIKE_MAX_SHARE（1/3）時不過濾：兩群差不多多就分不出哪邊是錯的。
+只影響「少數幀和多數幀差很多」的視窗；ARM_SPIKE_DEG = None 時不過濾。
+
 特徵欄位共 14 × 5 = 70 維，欄位名格式 {feature}_{stat}，
 例如 L_shoulder_angle_mean。欄位順序固定於 WINDOW_FEATURE_NAMES。
 
@@ -50,6 +59,26 @@ WINDOW_FEATURE_NAMES = [
     for feat in _FRAME_FEATURES
     for stat in _STATS
 ]
+
+
+def _arm_feats(side: str) -> list[str]:
+    return [f"{side}_shoulder_angle", f"{side}_elbow_angle", f"{side}_wrist_dx", f"{side}_wrist_dy"]
+
+
+def spike_frames(angles: list[float], spike_deg: float | None, min_frames: int,
+                 max_share: float = 1.0) -> set[int]:
+    """肩角閃跳幀的索引：與視窗中位數差 > spike_deg（NaN 幀不算、不參與中位數）。
+
+    閃跳幀占有效幀比例 > max_share 時回傳空集合（不是「少數幀出錯」，不過濾）。
+    """
+    if spike_deg is None:
+        return set()
+    idx = [i for i, a in enumerate(angles) if a is not None and not math.isnan(a)]
+    if len(idx) < min_frames:
+        return set()
+    med = float(np.median([angles[i] for i in idx]))
+    bad = {i for i in idx if abs(angles[i] - med) > spike_deg}
+    return bad if len(bad) <= max_share * len(idx) else set()
 
 
 def _compute_stats(values: list[float]) -> dict[str, float]:
@@ -140,10 +169,21 @@ class SlidingWindow:
         if total == 0 or n_valid / total < config.MIN_VALID_RATIO:
             return None
 
+        # 肩角閃跳幀：該側手臂特徵不列入統計
+        skip: dict[str, set[int]] = {}
+        for side in ("L", "R"):
+            bad = spike_frames([f.get(f"{side}_shoulder_angle") for _, f in valid_frames],
+                               config.ARM_SPIKE_DEG, config.ARM_SPIKE_MIN_FRAMES,
+                               config.ARM_SPIKE_MAX_SHARE)
+            for feat in _arm_feats(side):
+                skip[feat] = bad
+
         # 對每個特徵收集有效幀的值（按時間順序，delta 才能正確算首-末）
         feature_values: dict[str, list[float]] = {feat: [] for feat in _FRAME_FEATURES}
-        for _, f in valid_frames:
+        for k, (_, f) in enumerate(valid_frames):
             for feat in _FRAME_FEATURES:
+                if k in skip.get(feat, ()):
+                    continue
                 val = f.get(feat)
                 if val is not None and not math.isnan(val):
                     feature_values[feat].append(float(val))

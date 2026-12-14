@@ -17,7 +17,7 @@ import config
 from classifiers.base import Classifier
 
 # 可被 RuleClassifier(overrides=...) 覆寫的門檻；沒覆寫就讀 config（例：config.RULE_V1 重現舊版）
-PARAM_NAMES = ("JUMP_RISE", "JUMP_RANGE", "JUMP_SHOULDER_RISE", "JUMP_SHOULDER_RANGE",
+PARAM_NAMES = ("JUMP_RISE", "JUMP_RANGE", "JUMP_SHOULDER_RISE", "JUMP_SHOULDER_RANGE", "JUMP_ARM_MAX",
                "SQUAT_MODE", "SQUAT_DROP", "SQUAT_SHOULDER_DROP",
                "ARM_RAISED_MIN", "OTHER_ARM_RAISED_MIN", "ELBOW_STRAIGHT_MIN", "ARM_STABLE_STD",
                "ARM_ANGLE_BOUNDARIES", "ELBOW_CHECK_MAX_ANGLE")
@@ -40,6 +40,12 @@ def _jump(wf: dict, p: dict | None = None) -> tuple[bool, list[str]]:
     且 S1 小跳只有 0.25 肩寬左右，原本的髖部起伏門檻 0.35 幾乎永遠達不到。
     沒有肩膀基準（舊資料）時退回髖部規則。
     """
+    arm_max_t = _p(p, "JUMP_ARM_MAX")
+    if arm_max_t is not None:
+        arm = [wf.get(f"{s}_shoulder_angle_max", float("nan")) for s in ("L", "R")]
+        arm = [a for a in arm if a is not None and not math.isnan(a)]
+        if arm and max(arm) > arm_max_t:
+            return False, [f"arm max {max(arm):.0f} > {arm_max_t}（手舉過頭，肩膀抬起不算跳） ✗"]
     sh_max = wf.get("shoulder_rise_max", float("nan"))
     if not math.isnan(sh_max):
         sh_range = sh_max - wf.get("shoulder_rise_min", sh_max)
