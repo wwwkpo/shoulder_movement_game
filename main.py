@@ -33,6 +33,7 @@ from datetime import datetime
 import cv2
 
 import config
+import game_hud
 import ui
 from calibration import Calibrator, baseline_update_ok
 from framing import FramingGate, out_of_frame
@@ -623,12 +624,15 @@ def run_game(args):
 
                     # 繪製遊戲 HUD
                     lm_for_ref = landmarks if not out_of_position else None
-                    ui.draw_game_hud(display, snapshot, pose_status,
-                                     fps_smoothed, lm_for_ref, mirrored, features)
+                    game_hud.draw_game_hud(display, snapshot, pose_status,
+                                           fps_smoothed, lm_for_ref, mirrored, features)
 
                     if snapshot["state"] == GameState.RESULT:
-                        ui.draw_result_screen(display, snapshot["results"],
-                                              embedded=getattr(args, "embedded", False))
+                        game_hud.draw_round_result(
+                            display, snapshot["results"], player=args.player,
+                            round_id=logger.round_id if logger is not None else 1,
+                            stamp=logger.stamp if logger is not None else None,
+                            embedded=getattr(args, "embedded", False))
 
             if display is not None:
                 cv2.imshow(config.WINDOW_NAME, display)

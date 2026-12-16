@@ -32,8 +32,10 @@ PAPER = (230, 237, 240)      # #F0EDE6
 MUTE = (150, 140, 138)       # #8A8C96
 DIM = (90, 84, 82)
 
-CLASSIFIER_CARDS = (("rule", "RULE", "規則法"), ("ml", "ML", "機器學習"), ("hybrid", "HYBRID", "混合"))
-RECOMMENDED = "hybrid"
+CLASSIFIER_CARDS = (("rule", "RULE", "規則法 v2.1"), ("ml", "ML", "機器學習"), ("hybrid", "HYBRID", "混合"))
+# 推薦標記跟著 config.CLASSIFIER（最終演算法：規則法 v2.1）
+import config as _config
+RECOMMENDED = _config.CLASSIFIER
 OPTION_ROWS = (("log", "記錄成績", "排行與回顧需要"),
                ("save_video", "錄影", "可在回顧重播；需先開記錄"),
                ("mirror", "鏡像顯示", "像照鏡子"),
@@ -246,8 +248,10 @@ def draw_config(frame, hits: Hits, *, settings, focus: int, slot: int) -> None:
         chosen = settings.classifier == key
         p.card(x, 140, x + 170, 252, selected=chosen)
         p.text(en, x + 85, 180, 18, YEL if chosen else PAPER, anchor="c")
-        p.text(zh + (" ★推薦" if key == RECOMMENDED else ""), x + 85, 222, 16,
-               PAPER if chosen else MUTE, anchor="c")
+        p.text(zh, x + 85, 222, 16, PAPER if chosen else MUTE, anchor="c")
+        if key == RECOMMENDED:          # 壓在卡片上緣的標籤
+            p.rect(x + 82, 128, x + 164, 152, YEL)
+            p.text("★推薦", x + 123, 140, 13, BG, anchor="c")
         if focus == 1 and chosen and on:
             p.tri(x - 22, 196, 14, YEL)
         hits.add(p.v(x), p.v(140), p.v(x + 170), p.v(252), ("judge", key))
@@ -330,7 +334,9 @@ def draw_ranking(frame, hits: Hits, *, sessions, sel: int, scroll: int, sort: st
 # ------------------------------------------------------------------ #
 # 關卡結算
 
-def draw_result(frame, hits: Hits, *, session, focus_replay: bool = True) -> None:
+def draw_result(frame, hits: Hits, *, session, focus_replay: bool = True,
+                keys: list[tuple[str, str]] | None = None) -> None:
+    """關卡結算。keys 有值時（遊戲剛結束的結算畫面）左下改列按鍵，例如 [("R", "再玩一次"), ("B", "回選單")]。"""
     _clear(frame)
     p = _Pen(frame)
     p.top_bar("STAGE RESULT", f"{session.player or '----'}  {_fmt_date(session)}  ROUND {session.round_id}")
@@ -350,14 +356,21 @@ def draw_result(frame, hits: Hits, *, session, focus_replay: bool = True) -> Non
     if errs:
         txt = "  ".join(("沒判到" if k == "none" else f"判成{label_zh(k)}") + f"×{n}" for k, n in errs)
         p.text(txt, cx, 440, 14, MUTE, anchor="c")
-    has = session.has_video
-    p.card(70, 480, 350, 548, selected=has and focus_replay)
-    if has:
+    has = session.has_video and keys is None
+    if keys:
+        for i, (k, label) in enumerate(keys):
+            y0 = 476 + i * 70
+            p.card(70, y0, 350, y0 + 58, selected=i == 0)
+            p.text(k, 100, y0 + 29, 20, YEL if i == 0 else PAPER)
+            p.text(label, 146, y0 + 29, 20, YEL if i == 0 else PAPER)
+    elif has:
+        p.card(70, 480, 350, 548, selected=focus_replay)
         if blink() or not focus_replay:
             p.tri(110, 514, 18, YEL)
         p.text("REPLAY", 228, 514, 18, YEL, anchor="c")
         hits.add(p.v(70), p.v(480), p.v(350), p.v(548), ("replay", 0))
     else:
+        p.card(70, 480, 350, 548)
         p.text("NO REC", 210, 514, 18, DIM, anchor="c")
         p.text("設定裡開啟「錄影」才能重播", 210, 574, 13, MUTE, anchor="c")
 
@@ -387,7 +400,10 @@ def draw_result(frame, hits: Hits, *, session, focus_replay: bool = True) -> Non
             p.text(note, 1010, yc, 13, MUTE)
             p.text("MISS", 1240, yc, 13, RED, anchor="r")
 
-    p.bottom_bar(("ENTER REPLAY  " if has else "") + "ESC BACK", "S:19+ A:16+ B:12+")
+    if keys:
+        p.bottom_bar("  ".join(f"{k} {lab}" for k, lab in keys), "S:19+ A:16+ B:12+")
+    else:
+        p.bottom_bar(("ENTER REPLAY  " if has else "") + "ESC BACK", "S:19+ A:16+ B:12+")
 
 
 # ------------------------------------------------------------------ #

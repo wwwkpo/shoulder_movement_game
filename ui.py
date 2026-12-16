@@ -157,8 +157,15 @@ def _pixel_runs(text: str, size: int):
     兩種字型的字身高度不同，以字形墨跡的垂直中心對齊到 size / 2。"""
     px = _pixel_font(size)
     runs: list[list] = []
-    for ch in text:
+    def _ascii(c):
+        return 32 < ord(c) < 127
+    for i, ch in enumerate(text):
         use_px = px is not None and 32 <= ord(ch) < 127
+        if ch == " " and use_px:
+            # 點陣字的空白是整個字寬；夾在中文旁邊時改用中文字型的窄空白，避免「左手   135」的大縫
+            prev = text[i - 1] if i > 0 else ""
+            nxt = text[i + 1] if i + 1 < len(text) else ""
+            use_px = (not prev or _ascii(prev) or prev == " ") and (not nxt or _ascii(nxt) or nxt == " ")
         if runs and runs[-1][1] == use_px:
             runs[-1][0] += ch
         else:
