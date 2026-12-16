@@ -7,6 +7,7 @@
 
 > 完整操作步驟（安裝、玩遊戲、錄資料、檢查、訓練、常見問題）見 [docs/OPERATION_GUIDE.md](docs/OPERATION_GUIDE.md)。
 > 最終演算法（規則法 v2.1：S4 盲測定案 v2，S1 試玩後小修）與完整的演算法變動過程見 [docs/ALGORITHM_HISTORY.md](docs/ALGORITHM_HISTORY.md)。
+> 系統報告（流程、特徵與參數依據、結果與案例解讀、介面）見 [docs/REPORT.md](docs/REPORT.md)。
 
 ## 環境需求
 
