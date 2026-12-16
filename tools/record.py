@@ -205,38 +205,37 @@ class RecordSchedule:
 def _draw(display, info: dict, landmarks, mirrored: bool, pose_status: str, fps: float):
     import ui
     h, w = display.shape[:2]
-    ui.put_text(display, f"FPS {fps:4.1f}", (10, 25))
-    ui.put_text(display, pose_status, (10, 50), ui.GREEN if pose_status == "OK" else ui.RED, 0.55, 1)
-    ui.put_text(display, f"{info['progress']}  trial {info['trial_id']}", (w - 260, 25), ui.WHITE, 0.65, 2)
-
     phase, target = info["phase"], info["target"]
+    done, total = info["progress"].split("/")
+    ui.draw_top_strip(display,
+                      [("TRIAL", f"#{info['trial_id']}", None, None),
+                       ("PROGRESS", done, None, f"/ {total}")],
+                      [ui._pose_cell(pose_status), ("FPS", f"{fps:4.1f}", None, None)])
     if phase == "intro":
-        ui.put_text_pil(display, f"準備開始…{info['time_left_ms'] // 1000 + 1}",
-                        (w // 2, h // 2 - 30), ui.YELLOW, 48, center=True)
+        ui.draw_message(display, "RECORDING", f"{info['time_left_ms'] // 1000 + 1} 秒後開始", "自然站立，手臂放下", tone="info")
         return
     if phase == "done":
-        ui.put_text_pil(display, "錄製完成！按 q 存檔離開", (w // 2, h // 2 - 30), ui.GREEN, 44, center=True)
+        ui.draw_message(display, "RECORDING", "錄製完成", "按 Q 存檔離開", tone="ok")
         return
 
     if info["behavior"]:
-        title = f"無動作：{info['prompt']}"
+        title, label = info["prompt"], "BEHAVIOR 無動作"
     else:
-        title = f"做：{ui.label_zh(target)}"
-    ui.put_text_pil(display, title, (w // 2, 50), ui.CYAN, 42, center=True)
-
-    sub = {
-        "prep": "準備…",
-        "hold": "連續跳！" if target == "jump" else "保持住！",
-        "rest": "放下休息",
-        "none": "照提示自然做（錄製中）",
-    }.get(phase, "")
-    color = ui.GREEN if phase in ("hold", "none") else ui.YELLOW
-    ui.put_text_pil(display, sub, (w // 2, h - ui.BOTTOM_MSG_OFFSET), color, 40, center=True)
+        title, label = ui.label_zh(target), "TARGET"
+    sub, tone = {
+        "prep": ("準備：先擺到位", "info"),
+        "hold": ("連續跳，保持住" if target == "jump" else "保持住，不要動", "ok"),
+        "rest": ("放下休息", "idle"),
+        "none": ("照提示自然做（錄製中）", "ok"),
+    }.get(phase, ("", "info"))
+    bar_h = max(6, int(10 * ui._scale(display)))
+    ui.draw_panel(display, label + "　" + phase.upper(), title, sub, tone=tone,
+                  side=f"{info['time_left_ms'] / 1000:.1f}", bottom_inset=bar_h)
+    ui.draw_time_axis(display, info["time_left_ms"], info["phase_ms"])
 
     side = _arm_side(target)
     if side and phase in ("prep", "hold") and landmarks is not None:
         ui.draw_target_line(display, landmarks, side, float(target.split("_")[1]), mirrored)
-    ui.draw_countdown_bar(display, info["time_left_ms"], info["phase_ms"])
 
 
 def run(args):
@@ -327,7 +326,8 @@ def run(args):
                             print(f"[校正失敗] {msg} → 重試")
                             calibrator = Calibrator()
                             calib_ts = []
-                    ui.put_text_pil(display, msg, (w // 2, h - ui.BOTTOM_MSG_OFFSET), ui.YELLOW, 36, center=True)
+                    ui.draw_top_strip(display, [("STEP 2 / 2", "站立校正", None, None)], [])
+                    ui.draw_message(display, "CALIBRATION", msg, "自然站立，身體不要晃動", tone="info")
                 else:
                     feat_ext = None
                     if features is not None and raw is not None and calib.shoulder_width_ok(raw):
@@ -364,14 +364,14 @@ def run(args):
                     if info["target"] in ("squat", "jump"):
                         oof_bad = [p for p in oof_bad if "shoulder" in p]
                     if oof_bad and info["phase"] in ("hold", "none"):
-                        ui.put_text_pil(display, f"出畫面：{'、'.join(oof_bad[:3])}（往後退；這次可按 x 重錄）",
-                                        (w // 2, 110), ui.RED, 30, center=True)
+                        ui.draw_text(display, f"出畫面：{'、'.join(oof_bad[:3])}　往後退；這次可按 X 重錄",
+                                     w - int(24 * ui._scale(display)), ui._strip_height(display) + 14,
+                                     ui.ACCENT, int(20 * ui._scale(display)), bold=True, anchor="r")
 
             if display is not None:
                 if paused:
                     h, w = display.shape[:2]
-                    ui.put_text_pil(display, "暫停中（空白鍵繼續，本次試次會重錄）",
-                                    (w // 2, h // 2), ui.YELLOW, 36, center=True)
+                    ui.draw_message(display, "PAUSED", "暫停中", "空白鍵繼續，本次試次會重錄", tone="warn")
                 cv2.imshow("Stretch Game - recorder", display)
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), 27):

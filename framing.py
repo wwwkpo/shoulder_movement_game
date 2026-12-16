@@ -87,21 +87,11 @@ def out_of_frame(lm: np.ndarray, width: int, height: int,
 
 
 def draw_framing_guide(display, result: FramingResult, mirrored: bool) -> None:
-    """在（已翻轉的）畫面上畫取景參考：預估舉手時手肘最高點、蹲下時髖部最低點、邊界框。"""
-    import cv2
+    """在（已翻轉的）畫面上畫取景參考：邊界框、預估舉手時手肘最高點、蹲下時髖部最低點（虛線 = 預估位置）。"""
     import ui
-    h, w = display.shape[:2]
-    mx, my = int(config.FRAMING_MARGIN * w), int(config.FRAMING_MARGIN * h)
-    color = ui.GREEN if result.ok else ui.RED
-    cv2.rectangle(display, (mx, my), (w - mx, h - my), color, 2)
-    top = int(result.elbow_top_y)
-    if 0 <= top < h:
-        cv2.line(display, (0, top), (w, top), ui.CYAN, 2)
-    ui.put_text(display, "elbow top (180 deg)", (10, max(18, top - 6)), ui.CYAN, 0.5, 1)
-    low = int(result.squat_hip_y)
-    if 0 <= low < h:
-        cv2.line(display, (0, low), (w, low), ui.CYAN, 2)
-    ui.put_text(display, "hip (squat)", (10, min(h - 6, low - 6)), ui.CYAN, 0.5, 1)
+    ui.draw_frame_bounds(display, config.FRAMING_MARGIN, result.ok)
+    ui.draw_guide_line(display, int(result.elbow_top_y), "舉手 180° 時手肘最高點")
+    ui.draw_guide_line(display, int(result.squat_hip_y), "蹲下時髖部最低點")
 
 
 class FramingGate:
@@ -134,9 +124,11 @@ class FramingGate:
                     print("取景 OK，開始校正。")
             else:
                 self._ok_since = None
-        ui.put_text_pil(display, "取景檢查：請自然站立", (w // 2, 50), ui.CYAN, 40, center=True)
-        for i, m in enumerate(msgs):
-            color = ui.GREEN if m.startswith("取景 OK") else ui.RED
-            ui.put_text_pil(display, m, (w // 2, h - ui.BOTTOM_MSG_OFFSET - 50 * (len(msgs) - 1 - i)),
-                            color, 32, center=True)
+        ok_now = self._ok_since is not None
+        progress = min(1.0, (ts - self._ok_since) / config.FRAMING_OK_MS) if ok_now else 0.0
+        ui.draw_top_strip(display, [("STEP 1 / 2", "取景檢查", None, None)], [])
+        if ok_now:
+            ui.draw_message(display, "FRAMING", "取景 OK", "保持不動，即將進入校正", tone="ok", progress=progress)
+        else:
+            ui.draw_message(display, "FRAMING", msgs[0], "；".join(msgs[1:]) or "自然站立，讓框線全部變綠", tone="warn")
         return self.done

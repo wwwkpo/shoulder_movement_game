@@ -189,54 +189,43 @@ def _open_classify_loggers():
 
 
 def _draw_calibrating(display, cal_msg: str, pose_status: str, fps: float):
-    """校正期間 overlay：中文大字提示 + FPS + 姿態狀態。"""
-    h, w = display.shape[:2]
-    ui.put_text_pil(display, cal_msg, (w // 2, h - ui.BOTTOM_MSG_OFFSET),
-                    color=ui.YELLOW, font_size=36, center=True)
-    ui.put_text(display, f"FPS {fps:4.1f}", (10, 25))
-    ok = pose_status == "OK"
-    ui.put_text(display, pose_status, (10, 52), ui.GREEN if ok else ui.RED, 0.65, 2)
+    """校正期間：頂部資訊列 + 底部提示面板。"""
+    ui.draw_status_strip(display, fps, pose_status, [("STEP 2 / 2", "站立校正", None, None)])
+    ui.draw_message(display, "CALIBRATION", cal_msg, "自然站立，身體不要晃動", tone="info")
 
 
 def _draw_classify_hud(display, fps: float, pose_status: str,
                        prediction: str, explain_lines: list[str],
                        out_of_position: bool):
-    """分類模式 HUD：FPS、姿態狀態、預測結果、explain 明細、離位警告。"""
+    """分類模式 HUD：資訊列、預測結果、explain 明細（實心面板）、離位警告。"""
     h, w = display.shape[:2]
-
-    ok = pose_status == "OK"
-    ui.put_text(display, f"FPS {fps:4.1f}", (10, 25))
-    ui.put_text(display, pose_status, (10, 52), ui.GREEN if ok else ui.RED, 0.65, 2)
-
-    ui.put_text_pil(display, f"預測：{prediction}", (w // 2, h - 65),
-                    color=(128, 255, 0), font_size=36, center=True)
-
-    x_explain = max(w - 430, w // 2 + 10)
-    y = 30
-    for line in explain_lines:
-        line_ascii = line.replace("✓", "[ok]").replace("✗", "[--]")
-        color = ui.GREEN if "[ok]" in line_ascii else ui.RED if "[--]" in line_ascii else ui.WHITE
-        ui.put_text(display, line_ascii, (x_explain, y), color, 0.42, 1)
-        y += 17
+    s = ui._scale(display)
+    ui.draw_status_strip(display, fps, pose_status, [("MODE", "CLASSIFY", None, None)])
 
     if out_of_position:
-        ui.put_text_pil(display, "請回到原位或按 c 重新校正",
-                        (w // 2, h // 2 - 25),
-                        color=ui.RED, font_size=34, center=True)
+        ui.draw_message(display, "POSITION", "請回到原位", "或按 C 重新校正", tone="warn")
+    else:
+        ui.draw_message(display, "PREDICTION", prediction, None, tone="info")
+
+    if explain_lines:
+        fs, rh = int(13 * s), int(19 * s)
+        pw = int(430 * s)
+        x0 = w - pw
+        y0 = ui._strip_height(display) + 1
+        cv2.rectangle(display, (x0, y0), (w, y0 + rh * len(explain_lines) + int(16 * s)), ui.INK, -1)
+        y = y0 + int(8 * s)
+        for line in explain_lines:
+            ok_line = "✓" in line
+            bad_line = "✗" in line
+            txt = line.replace("✓", "").replace("✗", "").strip()
+            color = ui.OK if ok_line else ui.ACCENT if bad_line else ui.PAPER
+            ui.draw_text(display, txt, x0 + int(16 * s), y, color, fs, num=True)
+            y += rh
 
 
 def _draw_confirm_overlay(display, label: str):
-    """判定成立時的大字 overlay（約 1 秒）。"""
-    h, w = display.shape[:2]
-    # 半透明黑底（讓文字更清晰）
-    overlay = display.copy()
-    cv2.rectangle(overlay, (w // 4, h // 4), (w * 3 // 4, h * 3 // 4),
-                  (0, 0, 0), -1)
-    cv2.addWeighted(overlay, 0.5, display, 0.5, 0, display)
-    # 判定結果大字（中文）
-    ui.put_text_pil(display, f"判定：{label}",
-                    (w // 2, h // 2 - 45),
-                    color=ui.GREEN, font_size=56, center=True)
+    """判定成立時的提示（約 1 秒）。"""
+    ui.draw_message(display, "CONFIRMED", label, "連續 3 個視窗判定相同", tone="ok")
 
 
 def run_classify(args):
@@ -513,7 +502,7 @@ def run_game(args):
 
                 display = cv2.flip(frame, 1) if mirrored else frame
                 if features is not None:
-                    ui.draw_angle_labels(display, landmarks, features, mirrored)
+                    ui.draw_angle_labels(display, landmarks, features, mirrored, names=ui.SHOULDER_ANGLES)
 
                 now = time.monotonic()
                 dt = now - last_time
@@ -548,11 +537,7 @@ def run_game(args):
                             print(f"[校正失敗] {cal_msg}  → 自動重試")
                             calibrator = Calibrator()
 
-                    h, w = display.shape[:2]
-                    ui.put_text_pil(display, cal_msg,
-                                    (w // 2, h - ui.BOTTOM_MSG_OFFSET),
-                                    color=ui.YELLOW, font_size=36, center=True)
-                    ui.put_text(display, f"FPS {fps_smoothed:4.1f}", (10, 25))
+                    _draw_calibrating(display, cal_msg, pose_status, fps_smoothed)
 
                 # ---- 遊戲 ----
                 elif game is not None:
@@ -632,7 +617,7 @@ def run_game(args):
                     # 繪製遊戲 HUD
                     lm_for_ref = landmarks if not out_of_position else None
                     ui.draw_game_hud(display, snapshot, pose_status,
-                                     fps_smoothed, lm_for_ref, mirrored)
+                                     fps_smoothed, lm_for_ref, mirrored, features)
 
                     if snapshot["state"] == GameState.RESULT:
                         ui.draw_result_screen(display, snapshot["results"])

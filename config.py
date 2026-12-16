@@ -108,6 +108,24 @@ FONT_CANDIDATES = [
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",  # Linux
 ]
 
+# 粗體中文字型（標題、題目；找不到時退回上面的一般字型）
+FONT_BOLD_CANDIDATES = [
+    "C:/Windows/Fonts/msjhbd.ttc",                        # Windows 微軟正黑體 粗體
+    "C:/Windows/Fonts/msyhbd.ttc",                        # Windows 微軟雅黑 粗體
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/STHeiti Medium.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+]
+# 數字與英文標籤字型（等寬數字，畫面上的分數、秒數、角度用）；找不到時退回中文字型
+FONT_NUM_CANDIDATES = [
+    "C:/Windows/Fonts/bahnschrift.ttf",                   # Windows DIN 風格（可變粗細）
+    "C:/Windows/Fonts/segoeuib.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    "/System/Library/Fonts/SFNSMono.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+]
+
 # ---------- 判定機制（M3） ----------
 # 連續 N 個有效視窗相同預測 → 判定成立
 CONFIRM_WINDOWS = 3
