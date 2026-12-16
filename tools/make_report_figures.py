@@ -593,46 +593,48 @@ def fig_ui():
     ui.put_text_pil(img, "請自然站立，校正中… 1.8s", (640, 720 - ui.BOTTOM_MSG_OFFSET), ui.YELLOW, 36, center=True)
     ui.put_text(img, "FPS 15.0", (10, 25))
     shots.append(("② 站立校正 3 秒", img))
-    # 3 出題
-    img = canvas()
-    lm = synth_landmarks(l_arm=60)
-    mirrored_skeleton(img, lm)
-    feats, _, _ = compute_frame_features(lm)
-    m = lm.copy()
-    m[:, 0] = img.shape[1] - m[:, 0]
-    snap = dict(state=GameState.PROMPT, target="left_135", prompt_idx=4, n_prompts=20,
-                time_left_ms=2600, score=3, last_result=None, results=[])
-    ui.draw_angle_labels(img, lm, feats, True)
-    ui.draw_game_hud(img, snap, "OK", 15.0, lm, True)
-    shots.append(("③ 出題：目標參考線、角度、倒數條", img))
-    # 4 回饋
-    img = canvas()
-    lm = synth_landmarks(l_arm=135)
-    mirrored_skeleton(img, lm)
-    snap.update(state=GameState.FEEDBACK, score=4, last_result="correct")
-    ui.draw_game_hud(img, snap, "OK", 15.0, lm, True)
-    shots.append(("④ 判定成立：正確！", img))
-    # 5 回到中立
-    img = canvas()
-    lm = synth_landmarks()
-    mirrored_skeleton(img, lm)
-    snap.update(state=GameState.WAIT_NEUTRAL)
-    ui.draw_game_hud(img, snap, "OK", 15.0, lm, True)
-    shots.append(("⑤ 放鬆站好後出下一題", img))
-    # 6 結果
+    # 3–7 遊戲字卡（game_hud.py）；結果取第 3 回合實際成績
+    import game_hud
     g, _, _ = play("r3")
-    results = [dict(result=r.result, reaction_time_ms=(r.reaction_time_s * 1000 if r.result == "correct" else None),
-                    predicted=r.predicted) for r in g.itertuples()]
+    results = [dict(prompt_idx=r.prompt_idx, target=r.target, result=r.result, predicted=r.predicted,
+                    reaction_time_ms=(r.reaction_time_s * 1000 if r.result == "correct" else None),
+                    prompt_start_ms=r.prompt_start_ms) for r in g.itertuples()]
+    ok_i = next(i for i, r in enumerate(results) if r["result"] == "correct")
+    miss_i = next(i for i, r in enumerate(results) if r["result"] != "correct")
+
+    def game_shot(snap, l_arm=15, r_arm=15):
+        img = canvas()
+        lm = synth_landmarks(l_arm=l_arm, r_arm=r_arm)
+        mirrored_skeleton(img, lm)
+        feats, _, _ = compute_frame_features(lm)
+        ui.draw_angle_labels(img, lm, feats, True, names=ui.SHOULDER_ANGLES)
+        game_hud.draw_game_hud(img, snap, "OK", 15.0, lm, True, feats)
+        return img
+
+    def snap(state, target=None, done=0, time_left_ms=0):
+        res = results[:done]
+        return dict(state=state, target=target, prompt_idx=done, n_prompts=len(results),
+                    time_left_ms=time_left_ms, score=sum(r["result"] == "correct" for r in res),
+                    results=res, done=False)
+
+    shots.append(("③ 開局倒數", game_shot(snap(GameState.COUNTDOWN, time_left_ms=2400))))
+    shots.append(("④ 出題：圖示、目標角度、目前角度、剩餘秒數",
+                  game_shot(snap(GameState.PROMPT, "left_135", 4, 2600), l_arm=60)))
+    side, _, deg = results[ok_i]["target"].partition("_")
+    arms = {f"{side[0]}_arm": int(deg)} if deg else {}
+    shots.append(("⑤ 答對：GOOD! 與反應時間", game_shot(snap(GameState.FEEDBACK, done=ok_i + 1), **arms)))
+    shots.append(("⑥ 逾時：MISS! 與判成的動作", game_shot(snap(GameState.FEEDBACK, done=miss_i + 1))))
+    shots.append(("⑦ 放鬆站好後出下一題", game_shot(snap(GameState.WAIT_NEUTRAL, done=5))))
     img = canvas()
-    ui.draw_result_screen(img, results)
-    shots.append(("⑥ 結果畫面（第 3 回合實際成績）", img))
-    fig, axes = plt.subplots(2, 3, figsize=(15, 7.0))
+    game_hud.draw_round_result(img, results, player="S1", round_id=1, stamp=PLAYS["r3"])
+    shots.append(("⑧ 關卡結算（第 3 回合實際成績）", img))
+    fig, axes = plt.subplots(2, 4, figsize=(20, 7.6))
     for ax, (title, im) in zip(axes.ravel(), shots):
         ax.imshow(cv2.cvtColor(im, cv2.COLOR_BGR2RGB))
         ax.set_title(title, fontsize=11.5)
         ax.axis("off")
-    fig.suptitle("遊戲畫面流程（介面元素為程式實際繪製；骨架為示意，不含鏡頭影像）", fontsize=12.5)
-    fig.subplots_adjust(hspace=0.25)
+    fig.suptitle("遊戲畫面流程（介面元素為程式實際繪製；骨架為示意，不含鏡頭影像）", fontsize=13)
+    fig.subplots_adjust(hspace=0.22, wspace=0.04)
     save(fig, "ui_flow.png")
 
 
