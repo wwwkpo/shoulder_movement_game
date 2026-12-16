@@ -139,8 +139,57 @@ def _advance(font, ch: str) -> float:
     return font.getlength(ch)
 
 
+def _pixel_font(size: int):
+    """街機點陣字（只有英數）；找不到檔案時回傳 None。"""
+    key = ("px", size)
+    if key not in _FONT_CACHE:
+        import config
+        from PIL import ImageFont
+        try:
+            _FONT_CACHE[key] = ImageFont.truetype(str(config.PIXEL_FONT_PATH), size)
+        except (IOError, OSError, AttributeError):
+            _FONT_CACHE[key] = None
+    return _FONT_CACHE[key]
+
+
+def _pixel_runs(text: str, size: int):
+    """把字串切成 (片段, 字型, 垂直位移)：英數用點陣字，其餘（中文、箭頭）用粗體中文字型。
+    兩種字型的字身高度不同，以字形墨跡的垂直中心對齊到 size / 2。"""
+    px = _pixel_font(size)
+    runs: list[list] = []
+    for ch in text:
+        use_px = px is not None and 32 <= ord(ch) < 127
+        if runs and runs[-1][1] == use_px:
+            runs[-1][0] += ch
+        else:
+            runs.append([ch, use_px])
+    out = []
+    for seg, use_px in runs:
+        font = px if use_px else _get_font(max(8, int(size * 1.15)), True, False)
+        if font is None:
+            out.append((seg, None, 0))
+            continue
+        ref = "A" if use_px else "中"
+        b = font.getbbox(ref)
+        dy = int(round(size / 2 - (b[1] + b[3]) / 2))
+        out.append((seg, font, dy))
+    return out
+
+
+def _run_width(seg: str, font, size: int, tracking: float) -> float:
+    if font is None:
+        return len(seg) * size * 0.6
+    if tracking:
+        return sum(_advance(font, c) + tracking for c in seg)
+    return font.getlength(seg)
+
+
 def text_width(text: str, size: int, bold: bool = False, num: bool = False,
-               tracking: float = 0) -> int:
+               tracking: float = 0, pixel: bool = False) -> int:
+    if pixel:
+        size = max(8, int(size))
+        total = sum(_run_width(seg, f, size, tracking) for seg, f, _ in _pixel_runs(text, size))
+        return int(total - (tracking if tracking else 0))
     font = _pick(text, size, bold, num)
     if font is None:
         return int(len(text) * size * 0.5)
@@ -154,36 +203,16 @@ def text_width_pil(text: str, font_size: int) -> int:
     return text_width(text, font_size)
 
 
-def draw_text(frame, text: str, x: int, y: int, color=PAPER, size: int = 24,
-              bold: bool = False, num: bool = False, anchor: str = "l",
-              tracking: float = 0, base: bool = False) -> int:
-    """在 (x, y) 畫文字，y 為字行上緣（base=True 時為基線，數字與中文並排時用）。
-    anchor: l / c / r。回傳文字寬度。
-    只轉換文字所在的小區域（不轉整張影格），所以一幀畫幾十段文字也不會拖慢 FPS。
-    """
-    if not text or not text.strip():
-        return 0
-    size = max(8, int(size))
-    font = _pick(text, size, bold, num)
-    w = text_width(text, size, bold, num, tracking)
-    if anchor == "c":
-        x = int(x - w / 2)
-    elif anchor == "r":
-        x = int(x - w)
-    if base and font is not None:
-        y = y - font.getmetrics()[0]
-    if font is None:      # 沒有字型：退回 cv2（只顯示 ASCII）
-        ascii_text = text.encode("ascii", "ignore").decode("ascii")
-        cv2.putText(frame, ascii_text, (int(x), int(y + size)), cv2.FONT_HERSHEY_SIMPLEX,
-                    size / 32, color, 1 if size < 28 else 2, cv2.LINE_AA)
-        return w
+def _blit(frame, text: str, x: float, y: float, font, color, tracking: float = 0) -> None:
+    """用 PIL 在 (x, y)（字行上緣）畫一段文字；只轉換文字所在的小區域。"""
     from PIL import Image, ImageDraw
+    w = int(_run_width(text, font, 0, tracking)) + 1
     asc, desc = font.getmetrics()
     fh, fw = frame.shape[:2]
     x0, y0 = max(0, int(x) - 2), max(0, int(y) - 2)
     x1, y1 = min(fw, int(x) + w + 4), min(fh, int(y) + asc + desc + 4)
     if x1 <= x0 or y1 <= y0:
-        return w
+        return
     roi = frame[y0:y1, x0:x1]
     img = Image.fromarray(cv2.cvtColor(roi, cv2.COLOR_BGR2RGB))
     d = ImageDraw.Draw(img)
@@ -196,6 +225,44 @@ def draw_text(frame, text: str, x: int, y: int, color=PAPER, size: int = 24,
     else:
         d.text((ox, oy), text, font=font, fill=fill)
     frame[y0:y1, x0:x1] = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
+
+
+def draw_text(frame, text: str, x: int, y: int, color=PAPER, size: int = 24,
+              bold: bool = False, num: bool = False, anchor: str = "l",
+              tracking: float = 0, base: bool = False, pixel: bool = False) -> int:
+    """在 (x, y) 畫文字，y 為字行上緣（base=True 時為基線，數字與中文並排時用）。
+    anchor: l / c / r。回傳文字寬度。
+    pixel=True：英數用街機點陣字、中文用粗體，混排時垂直置中對齊（選單用）。
+    只轉換文字所在的小區域（不轉整張影格），所以一幀畫幾十段文字也不會拖慢 FPS。
+    """
+    if not text or not text.strip():
+        return 0
+    size = max(8, int(size))
+    w = text_width(text, size, bold, num, tracking, pixel=pixel)
+    if anchor == "c":
+        x = int(x - w / 2)
+    elif anchor == "r":
+        x = int(x - w)
+    if pixel:
+        cx = float(x)
+        for seg, font, dy in _pixel_runs(text, size):
+            if font is None:
+                cv2.putText(frame, seg.encode("ascii", "ignore").decode("ascii"),
+                            (int(cx), int(y + size)), cv2.FONT_HERSHEY_SIMPLEX,
+                            size / 32, color, 1, cv2.LINE_AA)
+            else:
+                _blit(frame, seg, cx, y + dy, font, color, tracking)
+            cx += _run_width(seg, font, size, tracking)
+        return w
+    font = _pick(text, size, bold, num)
+    if base and font is not None:
+        y = y - font.getmetrics()[0]
+    if font is None:      # 沒有字型：退回 cv2（只顯示 ASCII）
+        ascii_text = text.encode("ascii", "ignore").decode("ascii")
+        cv2.putText(frame, ascii_text, (int(x), int(y + size)), cv2.FONT_HERSHEY_SIMPLEX,
+                    size / 32, color, 1 if size < 28 else 2, cv2.LINE_AA)
+        return w
+    _blit(frame, text, x, y, font, color, tracking)
     return w
 
 
@@ -600,8 +667,9 @@ def draw_game_hud(frame, snapshot: dict, pose_status: str, fps: float,
             cv2.rectangle(frame, (0, h - bar_h), (w, h), INK, -1)
 
 
-def draw_result_screen(frame, results: list[dict]) -> None:
-    """結果畫面：實心深底。左：總分與統計；右：20 題逐題的反應時間。"""
+def draw_result_screen(frame, results: list[dict], embedded: bool = False) -> None:
+    """結果畫面：實心深底。左：總分與統計；右：20 題逐題的反應時間。
+    embedded=True（從選單啟動）時 Q 改為「回選單」。"""
     import config
     from collections import Counter
     s = _scale(frame)
@@ -688,7 +756,8 @@ def draw_result_screen(frame, results: list[dict]) -> None:
     # ---- 操作提示 ----
     ky = h - int(38 * s)
     kx = lx
-    for key, desc in (("R", "再玩一次"), ("Q", "離開")):
+    keys = (("R", "再玩一次"), ("B", "回選單")) if embedded else (("R", "再玩一次"), ("Q", "離開"))
+    for key, desc in keys:
         kw = draw_text(frame, key, kx, ky, PAPER, int(20 * s), bold=True, num=True)
         dw = draw_text(frame, desc, kx + kw + int(10 * s), ky + int(2 * s), MUTE, int(16 * s))
         kx += kw + dw + int(40 * s)

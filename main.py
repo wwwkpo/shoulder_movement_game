@@ -1,7 +1,8 @@
 """Stretch Game 主入口。
 
 用法：
-    python main.py                       # 預設 viewer 模式（M1 除錯畫面）
+    python main.py                       # 街機風主選單（預設）：遊戲 / 練習 / 除錯 / 排行與回顧 / 設定
+    python main.py --mode review         # 直接開排行與回顧（成績、影片重播）
     python main.py --mode viewer         # M1 除錯畫面（骨架、角度、逐幀特徵）
     python main.py --mode classify       # M2 校正 + 即時分類 + M3 判定確認
     python main.py --mode game           # M4 遊戲模式
@@ -20,7 +21,9 @@ classify 模式額外按鍵：
 
 game 模式（RESULT 畫面）：
     r        再玩一次
-    q        離開
+    q        離開（從選單啟動時：q / b 回選單）
+
+從選單啟動時，選單的設定會組成和下面參數相同的內容；終端機參數照舊可用。
 """
 import argparse
 import csv
@@ -51,8 +54,8 @@ from window import SlidingWindow, WINDOW_FEATURE_NAMES
 def parse_args():
     parser = argparse.ArgumentParser(description="Stretch game")
     parser.add_argument(
-        "--mode", choices=["viewer", "classify", "game"], default="viewer",
-        help="viewer=M1 除錯畫面；classify=M2 校正+即時分類；game=M4 遊戲（預設 viewer）",
+        "--mode", choices=["menu", "review", "viewer", "classify", "game"], default="menu",
+        help="menu=主選單（預設）；review=排行與回顧；viewer=M1 除錯畫面；classify=M2 校正+即時分類；game=M4 遊戲",
     )
     parser.add_argument("--video", help="影片檔路徑；不給就用 Webcam")
     parser.add_argument("--log", action="store_true", help="輸出特徵 CSV 到 outputs/")
@@ -65,6 +68,8 @@ def parse_args():
                         help="分類器：rule=規則法；ml=機器學習模型；hybrid=規則法+ML 混合（預設讀 config.CLASSIFIER）")
     parser.add_argument("--model", default=None,
                         help="ML 模型檔（.joblib）；不給就用 config.ML_MODEL_PATH")
+    parser.add_argument("--no-mirror", dest="mirror", action="store_false", default=config.MIRROR_DISPLAY,
+                        help="不要鏡像顯示（執行中也可按 m 切換）")
     return parser.parse_args()
 
 
@@ -92,7 +97,7 @@ def _open_frame_logger():
 def run_viewer(args):
     source = FrameSource(args.video)
     estimator = PoseEstimator()
-    mirrored = config.MIRROR_DISPLAY
+    mirrored = getattr(args, "mirror", config.MIRROR_DISPLAY)
     paused = False
 
     log_path = log_stream = log_writer = None
@@ -152,7 +157,8 @@ def run_viewer(args):
     finally:
         source.release()
         estimator.close()
-        cv2.destroyAllWindows()
+        if not getattr(args, "embedded", False):     # 從選單啟動：保留視窗給選單
+            cv2.destroyAllWindows()
         if log_stream is not None:
             log_stream.close()
             print(f"逐幀特徵已存到：{log_path}")
@@ -234,7 +240,7 @@ def run_classify(args):
     classifier = make_classifier(args.classifier, args.model)
     win = _make_window(classifier)
     judge = Judge()
-    mirrored = config.MIRROR_DISPLAY
+    mirrored = getattr(args, "mirror", config.MIRROR_DISPLAY)
     paused = False
 
     # 判定成立後大字顯示的截止時間（monotonic）
@@ -420,7 +426,8 @@ def run_classify(args):
     finally:
         source.release()
         estimator.close()
-        cv2.destroyAllWindows()
+        if not getattr(args, "embedded", False):     # 從選單啟動：保留視窗給選單
+            cv2.destroyAllWindows()
         for stream, path in [(frame_stream, frame_path), (win_stream, win_path)]:
             if stream is not None:
                 stream.close()
@@ -438,7 +445,7 @@ def run_game(args):
     classifier = make_classifier(args.classifier, args.model)
     win   = _make_window(classifier)
     judge = Judge()
-    mirrored = config.MIRROR_DISPLAY
+    mirrored = getattr(args, "mirror", config.MIRROR_DISPLAY)
     paused   = False
 
     # 狀態：取景檢查 → 校正 → 遊戲
@@ -620,7 +627,8 @@ def run_game(args):
                                      fps_smoothed, lm_for_ref, mirrored, features)
 
                     if snapshot["state"] == GameState.RESULT:
-                        ui.draw_result_screen(display, snapshot["results"])
+                        ui.draw_result_screen(display, snapshot["results"],
+                                              embedded=getattr(args, "embedded", False))
 
             if display is not None:
                 cv2.imshow(config.WINDOW_NAME, display)
@@ -633,11 +641,15 @@ def run_game(args):
                 paused = not paused
             if game is not None and game.state == GameState.RESULT and key == ord("r"):
                 _reset_game()
+            if (key == ord("b") and getattr(args, "embedded", False)
+                    and game is not None and game.state == GameState.RESULT):
+                break                                       # 回選單
 
     finally:
         source.release()
         estimator.close()
-        cv2.destroyAllWindows()
+        if not getattr(args, "embedded", False):     # 從選單啟動：保留視窗給選單
+            cv2.destroyAllWindows()
         if video_writer is not None:
             video_writer.release()
         if logger is not None:
@@ -651,7 +663,10 @@ def run_game(args):
 
 def main():
     args = parse_args()
-    if args.mode == "classify":
+    if args.mode in ("menu", "review"):
+        from app import run_menu
+        run_menu(start=args.mode)
+    elif args.mode == "classify":
         run_classify(args)
     elif args.mode == "game":
         run_game(args)

@@ -37,6 +37,13 @@ Invoke-WebRequest `
 ## 快速開始
 
 ```bash
+# 街機風主選單（預設）：開始遊戲 / 即時分類練習 / 骨架除錯 / 排行與回顧 / 選擇玩家與設定
+python main.py
+
+# 直接開排行與回顧（歷史成績、關卡結算、影片重播）
+python main.py --mode review
+
+# 以下終端機指令照舊可用（選單底部會顯示目前設定對應的指令）
 # 遊戲模式（主功能）
 python main.py --mode game
 
@@ -52,6 +59,21 @@ python main.py --mode viewer
 # 使用影片檔代替 Webcam
 python main.py --mode game --video assets/sample.mp4
 ```
+
+### 選單操作
+
+滑鼠點選或鍵盤操作：`↑↓` 選擇、`Enter` 確定、`1–6` 直接選、`Esc` 返回 / 離開。
+
+| 畫面 | 內容 |
+|------|------|
+| 標題 | 玩家、最高分、局數；底部顯示對應的終端機指令 |
+| 選擇玩家與設定 | 街機式 4 格名字輸入（英數）、分類器（規則法 / ML / 混合）、記錄成績、錄影、鏡像、略過取景檢查；存到 `settings.json` |
+| 排行與回顧 | 每局分數、20 題對錯方塊、評等；`Tab` 切換依分數 / 日期排序 |
+| 關卡結算 | 評等（S/A/B/C）、各動作正確率、逐題反應時間或錯判 |
+| 重播 | 播放錄下的遊戲影片，每題跳出 GOOD! / MISS!；`←→` 跳題、`空白` 暫停、`,` `.` 逐幀、`1–3` 速度 |
+
+從選單開始遊戲時，結果畫面按 `b`（或 `q`）回選單，並直接顯示剛玩完那局的結算。
+選單預設開啟「記錄成績」和「錄影」，排行與重播才有資料。
 
 ### 通用按鍵
 
@@ -128,7 +150,12 @@ python main.py --mode game --video assets/sample.mp4
 
 ```
 stretch_game/
-├── main.py              # 主入口（viewer / classify / game 三種模式）
+├── main.py              # 主入口（menu / review / viewer / classify / game）
+├── app.py               # 街機風主選單迴圈（鍵盤、滑鼠、畫面切換）
+├── menu_ui.py           # 選單畫面繪製（標題、設定、排行、結算、重播疊圖）
+├── menu_settings.py     # 選單設定 ↔ 終端機參數
+├── review.py            # 讀 outputs/ 的成績紀錄（拆局、統計、題目 ↔ 影片幀）
+├── replay.py            # 遊戲影片重播
 ├── game.py              # 遊戲狀態機（COUNTDOWN → PROMPT → FEEDBACK → WAIT_NEUTRAL → RESULT）
 ├── logger.py            # CSV 記錄器（game_results + window_features）
 ├── judge.py             # 連續視窗判定（連續 N 次相同預測 → 確認）
@@ -156,9 +183,27 @@ stretch_game/
 │   ├── test_judge.py
 │   ├── test_calibration.py
 │   └── test_game.py
+├── assets/fonts/        # 選單點陣字 Press Start 2P（OFL 授權）
+├── packaging/           # PyInstaller 打包設定與腳本
 ├── models/              # MediaPipe Pose 模型檔（不進版控）
 └── outputs/             # CSV 輸出目錄（自動建立）
 ```
+
+## 打包執行檔
+
+```bash
+# macOS：產出 dist/StretchGame.app
+bash packaging/build_mac.sh
+```
+
+```bat
+:: Windows：產出 dist\StretchGame\StretchGame.exe（整個資料夾一起複製）
+packaging\build_windows.bat
+```
+
+- PyInstaller 只能在哪個系統打包就產出哪個系統的版本；沒有 Windows 電腦時，可在 GitHub Actions 手動執行 `build` workflow（`.github/workflows/build.yml`），同時產出兩個版本。
+- 打包版的成績、影片、設定存到「文件/StretchGame」（開發時存在專案的 `outputs/`）。
+- macOS 第一次開啟會要求鏡頭權限；被 Gatekeeper 擋下時在 Finder 對 App 按右鍵 → 打開。
 
 ---
 

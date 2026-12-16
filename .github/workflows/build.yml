@@ -1,0 +1,58 @@
+# 打包 macOS / Windows 執行檔：push v* 標籤或在 Actions 頁面手動執行，產物在該次執行的 Artifacts。
+# 模型檔不在 git 裡：
+#   - 骨架模型從 MediaPipe 官方網址下載
+#   - ML 模型（ml_rf_500.joblib、ml_xgb_500.joblib）要先上傳到 tag 為「models」的 GitHub Release：
+#       gh release create models models/ml_rf_500.joblib models/ml_xgb_500.joblib --title models --notes "runtime ML models"
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "numpy==1.26.4" mediapipe opencv-python pillow scikit-learn==1.9.1 xgboost joblib
+          pip install -r requirements-build.txt
+
+      - name: Download models
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p models
+          curl -fsSL -o models/pose_landmarker_full.task \
+            https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task
+          gh release download models --pattern "ml_rf_500.joblib" --pattern "ml_xgb_500.joblib" --dir models
+
+      - name: Build
+        run: python -m PyInstaller --clean --noconfirm packaging/stretch_game.spec
+
+      - name: Archive (macOS)
+        if: runner.os == 'macOS'
+        run: cd dist && ditto -c -k --keepParent StretchGame.app StretchGame-macos.zip
+
+      - name: Archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path dist/StretchGame -DestinationPath dist/StretchGame-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StretchGame-${{ runner.os }}
+          path: dist/StretchGame-*.zip

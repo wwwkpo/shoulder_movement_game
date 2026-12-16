@@ -1,7 +1,12 @@
 """集中管理所有可調整的參數。之後的規則門檻、視窗長度、判定參數也都放這裡。"""
+import sys
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
+# 打包成執行檔（PyInstaller）時：唯讀資源（models、字型）在 sys._MEIPASS，
+# 輸出與設定寫到使用者的「文件/StretchGame」；開發時兩者都是專案目錄。
+FROZEN = getattr(sys, "frozen", False)
+BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+USER_DIR = Path.home() / "Documents" / "StretchGame" if FROZEN else BASE_DIR
 
 # ---------- 輸入 ----------
 CAMERA_INDEX = 0            # 筆電內建鏡頭通常是 0，外接的試 1
@@ -31,10 +36,11 @@ MIN_SHOULDER_WIDTH_PX = 20
 
 # ---------- 顯示 ----------
 MIRROR_DISPLAY = True       # 畫面左右翻轉像照鏡子；只影響顯示，不影響偵測
-WINDOW_NAME = "Stretch Game - M1 viewer"
+WINDOW_NAME = "Stretch Game"
 
 # ---------- 輸出 ----------
-OUTPUT_DIR = BASE_DIR / "outputs"
+OUTPUT_DIR = USER_DIR / "outputs"
+SETTINGS_PATH = USER_DIR / "settings.json"   # 選單設定（玩家、分類器、記錄…）
 
 # ---------- 校正（M2） ----------
 CALIBRATION_SEC = 3          # 站立校正收集秒數
@@ -125,6 +131,8 @@ FONT_NUM_CANDIDATES = [
     "/System/Library/Fonts/SFNSMono.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
 ]
+# 選單的街機風點陣字（只有英數；中文仍用上面的粗體）。OFL 授權，隨程式附在 assets/fonts/
+PIXEL_FONT_PATH = BASE_DIR / "assets" / "fonts" / "PressStart2P-Regular.ttf"
 
 # ---------- 判定機制（M3） ----------
 # 連續 N 個有效視窗相同預測 → 判定成立
