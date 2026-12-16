@@ -141,6 +141,10 @@ class MenuApp:
         except (RuntimeError, FileNotFoundError, OSError) as e:
             print(f"[menu] {e}")
             self.say("鏡頭或模型打不開：" + str(e).splitlines()[0][:40])
+        try:                                  # 遊戲換過滑鼠 callback，換回選單的
+            cv2.setMouseCallback(config.WINDOW_NAME, self._on_mouse)
+        except cv2.error:
+            pass
         self.clicks.clear()
         self.wheel = 0
         self.refresh()

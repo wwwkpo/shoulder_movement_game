@@ -325,8 +325,21 @@ def draw_game_hud(frame, snapshot: dict, pose_status: str, fps: float,
 # ------------------------------------------------------------------ #
 # 20 題結束的結算（和選單的「關卡結算」同一個畫面）
 
+RESULT_ACTIONS = {True: ("retry", "menu"), False: ("retry", "quit")}
+_round_cache: dict = {"key": None, "img": None, "hits": None}
+
+
 def draw_round_result(frame, results: list[dict], *, player: str = "", round_id: int = 1,
-                      stamp: str | None = None, embedded: bool = False) -> None:
+                      stamp: str | None = None, embedded: bool = False, selected: int = 0) -> M.Hits:
+    """畫結算畫面，回傳兩張按鍵卡的點擊範圍（("key", 0) = 再玩一次，("key", 1) = 回選單 / 離開）。
+
+    整張畫面約 80 ms，所以畫好就快取：同一回合、同一個選取、同一個閃爍相位直接貼上。"""
+    key = (tuple((r["prompt_idx"], r["target"], r["result"], r["predicted"], r["reaction_time_ms"])
+                 for r in results), round_id, stamp, player, embedded, selected,
+           M.blink(), frame.shape)
+    if _round_cache["key"] == key:
+        frame[:] = _round_cache["img"]
+        return _round_cache["hits"]
     from datetime import datetime
 
     import review
@@ -338,4 +351,23 @@ def draw_round_result(frame, results: list[dict], *, player: str = "", round_id:
             reaction_time_s=(r["reaction_time_ms"] / 1000 if r["reaction_time_ms"] is not None else None),
             prompt_start_ms=r["prompt_start_ms"]) for r in results])
     keys = [("R", "再玩一次"), ("B", "回選單")] if embedded else [("R", "再玩一次"), ("Q", "離開")]
-    M.draw_result(frame, M.Hits(), session=session, keys=keys)
+    hits = M.Hits()
+    M.draw_result(frame, hits, session=session, keys=keys, selected=selected)
+    _round_cache.update(key=key, img=frame.copy(), hits=hits)
+    return hits
+
+
+def result_action(key: str | None, selected: int, embedded: bool) -> tuple[int, str | None]:
+    """結算畫面的按鍵（已用 app.norm_key 正規化）→ (新的選取, 動作)。動作：retry / menu / quit / None。"""
+    actions = RESULT_ACTIONS[embedded]
+    if key in ("up", "down", "left", "right", "tab"):
+        return (selected + 1) % len(actions), None
+    if key in ("enter", "space"):
+        return selected, actions[selected]
+    if key == "r":
+        return 0, "retry"
+    if key == "b" and embedded:
+        return 1, "menu"
+    if key in ("q", "esc"):
+        return selected, "quit"
+    return selected, None

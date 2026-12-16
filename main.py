@@ -20,8 +20,9 @@ classify 模式額外按鍵：
     c        隨時重新校正
 
 game 模式（RESULT 畫面）：
+    滑鼠點卡片，或 ↑↓ 選擇 + Enter / 空白
     r        再玩一次
-    q        離開（從選單啟動時：q / b 回選單）
+    q / Esc  離開（從選單啟動時：b 回選單）
 
 從選單啟動時，選單的設定會組成和下面參數相同的內容；終端機參數照舊可用。
 """
@@ -491,6 +492,21 @@ def run_game(args):
             logger.new_round()
         print("遊戲重新開始。")
 
+    # 結算畫面的滑鼠：hover 換選取、點擊執行（開著中文輸入法時字母鍵收不到，滑鼠和 Enter 仍可用）
+    from app import norm_key
+    embedded = getattr(args, "embedded", False)
+    mouse = {"pos": None, "moved": False, "clicks": []}
+    result_sel = 0
+    result_hits = None
+
+    def _on_mouse(event, x, y, _flags, _param):
+        mouse["pos"], mouse["moved"] = (x, y), True
+        if event == cv2.EVENT_LBUTTONDOWN:
+            mouse["clicks"].append((x, y))
+
+    cv2.namedWindow(config.WINDOW_NAME, cv2.WINDOW_AUTOSIZE)
+    cv2.setMouseCallback(config.WINDOW_NAME, _on_mouse)
+
     try:
         while True:
             if not paused:
@@ -628,26 +644,48 @@ def run_game(args):
                                            fps_smoothed, lm_for_ref, mirrored, features)
 
                     if snapshot["state"] == GameState.RESULT:
-                        game_hud.draw_round_result(
+                        result_hits = game_hud.draw_round_result(
                             display, snapshot["results"], player=args.player,
                             round_id=logger.round_id if logger is not None else 1,
                             stamp=logger.stamp if logger is not None else None,
-                            embedded=getattr(args, "embedded", False))
+                            embedded=embedded, selected=result_sel)
 
             if display is not None:
                 cv2.imshow(config.WINDOW_NAME, display)
-            key = cv2.waitKey(1) & 0xFF
-            if key in (ord("q"), 27):
+            key = norm_key(cv2.waitKeyEx(1))
+            clicks, mouse["clicks"] = mouse["clicks"], []
+
+            if game is not None and game.state == GameState.RESULT and not paused:
+                # ---- 結算畫面：滑鼠或鍵盤選「再玩一次 / 回選單（離開）」 ----
+                action = None
+                if result_hits is not None:
+                    if mouse["moved"]:                      # 只在滑鼠移動時跟著換選取，不搶鍵盤
+                        mouse["moved"] = False
+                        hover = result_hits.at(*mouse["pos"])
+                        if hover is not None:
+                            result_sel = hover[1]
+                    for x, y in clicks:
+                        hit = result_hits.at(x, y)
+                        if hit is not None:
+                            result_sel = hit[1]
+                            action = game_hud.RESULT_ACTIONS[embedded][result_sel]
+                if action is None:
+                    if key == "m":
+                        mirrored = not mirrored
+                    result_sel, action = game_hud.result_action(key, result_sel, embedded)
+                if action == "retry":
+                    result_sel, result_hits = 0, None
+                    _reset_game()
+                elif action in ("menu", "quit"):
+                    break
+                continue
+
+            if key in ("q", "esc"):
                 break
-            if key == ord("m"):
+            if key == "m":
                 mirrored = not mirrored
-            if key == ord(" "):
+            if key == "space":
                 paused = not paused
-            if game is not None and game.state == GameState.RESULT and key == ord("r"):
-                _reset_game()
-            if (key == ord("b") and getattr(args, "embedded", False)
-                    and game is not None and game.state == GameState.RESULT):
-                break                                       # 回選單
 
     finally:
         source.release()

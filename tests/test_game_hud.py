@@ -97,5 +97,59 @@ class TestDraw(unittest.TestCase):
         self.assertFalse((f == 77).any(axis=2).all())
 
 
+
+class TestRoundResultControls(unittest.TestCase):
+    def test_result_action_keys(self):
+        act = game_hud.result_action
+        self.assertEqual(act("r", 1, True), (0, "retry"))
+        self.assertEqual(act("b", 0, True), (1, "menu"))
+        self.assertEqual(act("b", 0, False), (0, None))        # 終端機啟動沒有「回選單」
+        self.assertEqual(act("enter", 0, True), (0, "retry"))
+        self.assertEqual(act("enter", 1, True), (1, "menu"))
+        self.assertEqual(act("space", 1, False), (1, "quit"))
+        self.assertEqual(act("down", 0, True), (1, None))
+        self.assertEqual(act("down", 1, True), (0, None))       # 循環
+        self.assertEqual(act("esc", 0, True), (0, "quit"))
+        self.assertEqual(act(None, 1, True), (1, None))
+
+    def test_uppercase_keys_normalized(self):
+        from app import norm_key
+        self.assertEqual(game_hud.result_action(norm_key(ord("R")), 1, True), (0, "retry"))
+        self.assertEqual(game_hud.result_action(norm_key(ord("B")), 0, True), (1, "menu"))
+        self.assertEqual(game_hud.result_action(norm_key(13), 1, True), (1, "menu"))
+
+    def _hits(self, selected=0, frame=None):
+        f = _frame() if frame is None else frame
+        return f, game_hud.draw_round_result(f, _RESULTS, player="S1", embedded=True, selected=selected)
+
+    def test_cards_are_clickable(self):
+        _, hits = self._hits()
+        keys = [a for *_, a in hits.items if isinstance(a, tuple) and a[0] == "key"]
+        self.assertEqual(keys, [("key", 0), ("key", 1)])
+        for i, (x0, y0, x1, y1, _a) in enumerate(hits.items):
+            self.assertEqual(hits.at((x0 + x1) // 2, (y0 + y1) // 2), ("key", i))
+
+    def test_selected_card_is_highlighted(self):
+        f0, hits = self._hits(0)
+        f1, _ = self._hits(1)
+        (ax0, ay0, ax1, ay1, _), (bx0, by0, bx1, by1, _) = hits.items
+        self.assertFalse((f0[ay0:ay1, ax0:ax1] == f1[ay0:ay1, ax0:ax1]).all())
+        self.assertFalse((f0[by0:by1, bx0:bx1] == f1[by0:by1, bx0:bx1]).all())
+
+    def test_cache_reuses_image(self):
+        import menu_ui
+        orig = menu_ui.blink
+        menu_ui.blink = lambda *a, **k: True          # 固定閃爍相位
+        try:
+            game_hud._round_cache["key"] = None
+            f1, h1 = self._hits(1)
+            f2, h2 = self._hits(1)
+            self.assertIs(h1, h2)                     # 第二次直接用快取
+            self.assertTrue((f1 == f2).all())
+            _, h3 = self._hits(0)
+            self.assertIsNot(h1, h3)                  # 換選取要重畫
+        finally:
+            menu_ui.blink = orig
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

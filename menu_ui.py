@@ -335,8 +335,9 @@ def draw_ranking(frame, hits: Hits, *, sessions, sel: int, scroll: int, sort: st
 # 關卡結算
 
 def draw_result(frame, hits: Hits, *, session, focus_replay: bool = True,
-                keys: list[tuple[str, str]] | None = None) -> None:
-    """關卡結算。keys 有值時（遊戲剛結束的結算畫面）左下改列按鍵，例如 [("R", "再玩一次"), ("B", "回選單")]。"""
+                keys: list[tuple[str, str]] | None = None, selected: int = 0) -> None:
+    """關卡結算。keys 有值時（遊戲剛結束的結算畫面）左下改列可點選的按鍵卡，例如
+    [("R", "再玩一次"), ("B", "回選單")]；selected 是目前選取的那張（黃框），點擊範圍登記為 ("key", i)。"""
     _clear(frame)
     p = _Pen(frame)
     p.top_bar("STAGE RESULT", f"{session.player or '----'}  {_fmt_date(session)}  ROUND {session.round_id}")
@@ -360,9 +361,13 @@ def draw_result(frame, hits: Hits, *, session, focus_replay: bool = True,
     if keys:
         for i, (k, label) in enumerate(keys):
             y0 = 476 + i * 70
-            p.card(70, y0, 350, y0 + 58, selected=i == 0)
-            p.text(k, 100, y0 + 29, 20, YEL if i == 0 else PAPER)
-            p.text(label, 146, y0 + 29, 20, YEL if i == 0 else PAPER)
+            on = i == selected
+            p.card(70, y0, 350, y0 + 58, selected=on)
+            if on and blink():
+                p.tri(84, y0 + 29, 12, YEL)
+            p.text(k, 104, y0 + 29, 20, YEL if on else PAPER)
+            p.text(label, 150, y0 + 29, 20, YEL if on else PAPER)
+            hits.add(p.v(70), p.v(y0), p.v(350), p.v(y0 + 58), ("key", i))
     elif has:
         p.card(70, 480, 350, 548, selected=focus_replay)
         if blink() or not focus_replay:
@@ -401,7 +406,7 @@ def draw_result(frame, hits: Hits, *, session, focus_replay: bool = True,
             p.text("MISS", 1240, yc, 13, RED, anchor="r")
 
     if keys:
-        p.bottom_bar("  ".join(f"{k} {lab}" for k, lab in keys), "S:19+ A:16+ B:12+")
+        p.bottom_bar("點選 / ↑↓ ENTER  " + "  ".join(f"{k} {lab}" for k, lab in keys), "S:19+ A:16+ B:12+")
     else:
         p.bottom_bar(("ENTER REPLAY  " if has else "") + "ESC BACK", "S:19+ A:16+ B:12+")
 
